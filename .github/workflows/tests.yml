@@ -1,0 +1,29 @@
+# PR vers main : make vet et make test dans le conteneur dev (même Dockerfile qu'en local).
+# Vérification obligatoire dans la règle de main : « tests ».
+# Séparé de version.yml : poser ou retirer un label ne relance pas les tests.
+name: tests
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dev-image
+      # gardé allumé pendant le job : make vet et make test font un simple exec
+      - run: docker compose up -d dev
+      - run: make vet
+      - run: make test

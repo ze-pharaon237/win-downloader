@@ -1,0 +1,29 @@
+name: Image dev
+description: >
+  Écrit .env depuis exemple.env (UID et GID du runner) et construit l'image du conteneur dev
+  (Dockerfile) sous le nom attendu par docker-compose.yml, avec le cache GitHub. Ensuite, les
+  commandes make marchent comme dans WSL (docker compose exec).
+
+runs:
+  using: composite
+  steps:
+    - id: env
+      shell: bash
+      run: |
+        sed -e "s/^HOST_UID=.*/HOST_UID=$(id -u)/" -e "s/^HOST_GID=.*/HOST_GID=$(id -g)/" exemple.env > .env
+        grep -E '^(GO_IMAGE|WAILS_VERSION|HOST_UID|HOST_GID)=' .env >> "$GITHUB_OUTPUT"
+
+    - uses: docker/setup-buildx-action@v3
+
+    - uses: docker/build-push-action@v6
+      with:
+        context: .
+        load: true
+        tags: ngblays-downloader-dev
+        build-args: |
+          GO_IMAGE=${{ steps.env.outputs.GO_IMAGE }}
+          WAILS_VERSION=${{ steps.env.outputs.WAILS_VERSION }}
+          HOST_UID=${{ steps.env.outputs.HOST_UID }}
+          HOST_GID=${{ steps.env.outputs.HOST_GID }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max

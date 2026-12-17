@@ -1,0 +1,75 @@
+# Merge sur main : si la version de wails.json n'est pas encore publiée (tag vX.Y.Z.W absent),
+# construit le setup et la version portable (make dist, conteneur dev), atteste leur provenance
+# et crée la release GitHub avec le tag. PR « sans-release » : version inchangée, donc rien à faire.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # relancer à la main (par exemple après un échec)
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: version à publier
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          set -euo pipefail
+          v=$(jq -r .info.productVersion wails.json)
+          [[ $v =~ ^[0-9]{1,5}(\.[0-9]{1,5}){3}$ ]] || {
+            echo "::error file=wails.json::info.productVersion « $v » doit être de la forme X.Y.Z.W"
+            exit 1
+          }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$v est déjà publiée : rien à faire"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: release
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write     # tag et release
+      id-token: write     # attestation de provenance
+      attestations: write
+    env:
+      V: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dev-image
+      - run: make dist
+
+      # Preuve que ces exe ont été construits ici, à partir de ce commit (gh attestation verify)
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            build/dist/ngblays-downloader-setup-${{ env.V }}.exe
+            build/dist/ngblays-downloader-portable-${{ env.V }}.exe
+
+      - name: Release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --generate-notes \
+            "build/dist/ngblays-downloader-setup-$V.exe" \
+            "build/dist/ngblays-downloader-portable-$V.exe" \
+            build/dist/SHA256SUMS.txt
