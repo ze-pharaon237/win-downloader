@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NgBlays - Downloader</title>
+<link rel="stylesheet" href="src/styles/app.css">
+</head>
+<body>
+<div class="app">
+  <header class="titlebar" style="--wails-draggable:drag">
+    <svg class="logo" viewBox="0 0 16 16"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--err)"/></linearGradient></defs><rect x="1" y="1" width="4" height="4" rx="1" fill="url(#lg)"/><rect x="6" y="1" width="4" height="4" rx="1" fill="url(#lg)" opacity=".7"/><rect x="11" y="1" width="4" height="4" rx="1" fill="url(#lg)" opacity=".35"/><rect x="1" y="6" width="4" height="4" rx="1" fill="url(#lg)" opacity=".85"/><rect x="6" y="6" width="4" height="4" rx="1" fill="url(#lg)"/><path d="M8 11.5v3.5m0 0l-2-2m2 2l2-2" stroke="url(#lg)" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+    <b>NgBlays <span class="brand-sub">Downloader</span></b>
+    <nav class="tabs" style="--wails-draggable:no-drag">
+      <button data-tab="downloads" class="on" data-i18n="tab.downloads"></button>
+      <button data-tab="settings" data-i18n="tab.settings"></button>
+    </nav>
+    <span class="mock-badge" data-i18n="mock.badge"></span>
+    <div class="caps" style="--wails-draggable:no-drag">
+      <button id="wMin" data-i18n-title="win.min"><svg width="10" height="10"><path d="M0 5.5h10" stroke="currentColor"/></svg></button>
+      <button id="wMax" data-i18n-title="win.max"><svg width="10" height="10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></button>
+      <button id="wClose" class="x" data-i18n-title="common.close"><svg width="10" height="10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <div class="view on" id="view-downloads"></div>
+    <div class="view" id="view-settings"></div>
+  </main>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

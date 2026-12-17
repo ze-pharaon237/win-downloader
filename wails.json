@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "ngblays-downloader",
+  "outputfilename": "ngblays-downloader",
+  "frontend:dir": "frontend",
+  "frontend:install": "",
+  "frontend:build": "",
+  "author": {
+    "name": "ng"
+  },
+  "info": {
+    "productName": "NgBlays - Downloader",
+    "productVersion": "1.0.0.0",
+    "comments": "Gestionnaire de téléchargements multi-connexion"
+  }
+}

@@ -1,0 +1,26 @@
+name: ngblays-downloader
+
+services:
+  dev:
+    build:
+      context: .
+      args:
+        GO_IMAGE: ${GO_IMAGE:?GO_IMAGE manquant dans .env (voir exemple.env)}
+        WAILS_VERSION: ${WAILS_VERSION:?WAILS_VERSION manquant dans .env}
+        HOST_UID: ${HOST_UID:?HOST_UID manquant dans .env}
+        HOST_GID: ${HOST_GID:?HOST_GID manquant dans .env}
+    image: ngblays-downloader-dev
+    working_dir: /workspace
+    environment:
+      UI_DEV_PORT: ${UI_DEV_PORT:?UI_DEV_PORT manquant dans .env}
+    ports:
+      - "127.0.0.1:${UI_DEV_PORT}:${UI_DEV_PORT}"
+    volumes:
+      - .:/workspace
+      - gomod:/home/dev/go/pkg/mod
+      - gocache:/home/dev/.cache/go-build
+    command: sleep infinity
+
+volumes:
+  gomod:
+  gocache:

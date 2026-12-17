@@ -1,0 +1,70 @@
+# PR vers main : la version de wails.json doit augmenter (release au merge),
+# ou rester identique avec le label « sans-release » (pas de release).
+# Vérification obligatoire dans la règle de main : « version ».
+name: version
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version de wails.json
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          SANS_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'sans-release') }}
+        run: |
+          set -euo pipefail
+          new=$(jq -r .info.productVersion wails.json)
+          if git cat-file -e "origin/$BASE_REF:wails.json" 2>/dev/null; then
+            old=$(git show "origin/$BASE_REF:wails.json" | jq -r .info.productVersion)
+          else
+            old=0.0.0.0 # première PR : main ne contient pas encore l'appli
+          fi
+
+          if [ "$SANS_RELEASE" = true ]; then
+            [ "$new" = "$old" ] || {
+              echo "::error file=wails.json::label sans-release, mais la version passe de $old à $new : retirer le label ou remettre $old"
+              exit 1
+            }
+            echo "Label sans-release : version $old inchangée, pas de release au merge"
+            exit 0
+          fi
+
+          [[ $new =~ ^[0-9]{1,5}(\.[0-9]{1,5}){3}$ ]] || {
+            echo "::error file=wails.json::info.productVersion « $new » doit être de la forme X.Y.Z.W"
+            exit 1
+          }
+          # $1 > $2, nombre par nombre (une ancienne version à 3 nombres compte W = 0)
+          greater() {
+            local -a a b
+            IFS=. read -ra a <<< "$1"
+            IFS=. read -ra b <<< "$2"
+            for i in 0 1 2 3; do
+              if (( 10#${a[i]:-0} > 10#${b[i]:-0} )); then return 0; fi
+              if (( 10#${a[i]:-0} < 10#${b[i]:-0} )); then return 1; fi
+            done
+            return 1
+          }
+          greater "$new" "$old" || {
+            echo "::error file=wails.json::version $new ≤ $old (main) : l'augmenter dans wails.json, ou poser le label sans-release"
+            exit 1
+          }
+          # une version déjà publiée ne serait pas republiée au merge : refusée ici plutôt qu'ignorée là-bas
+          if git ls-remote --exit-code --tags origin "refs/tags/v$new" >/dev/null; then
+            echo "::error file=wails.json::v$new est déjà publiée : choisir une version plus grande"
+            exit 1
+          fi
+          echo "Version $old → $new : release v$new au merge"
