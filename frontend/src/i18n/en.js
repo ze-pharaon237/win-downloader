@@ -210,6 +210,6 @@ export default {
     's.sys.screen': 'Also keep the screen on', 's.sys.screen.sub': 'Only while downloading.',
     // notification area icon
     'tray.open': 'Open', 'tray.pauseAll': 'Pause all', 'tray.resumeAll': 'Resume all', 'tray.quit': 'Quit',
-    'tray.idle': 'No download in progress', 'tray.active': p => p.n > 1 ? `${p.n} downloads` : '1 download',
+    'tray.idle': 'No download in progress', 'tray.one': '1 download', 'tray.many': '{n} downloads',
   },
 };

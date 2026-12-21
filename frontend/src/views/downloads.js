@@ -39,6 +39,7 @@ export function createDownloadsView(el, ctx) {
   const { api } = ctx;
   let theme = ctx.theme, settings = ctx.settings, info = ctx.info;
   let list = [], selected = null, viz = null, vizId = null, lastPanel = 0, detailId = null, logId = null;
+  let asleep = false; // veille : fenêtre réduite ou cachée (setAsleep)
   const rows = new Map(), confirming = new Set();
   // « Terminé en … » ne s'affiche que pour un téléchargement qu'on vient de voir se terminer,
   // pas à chaque clic sur une ligne terminée.
@@ -223,8 +224,9 @@ export function createDownloadsView(el, ctx) {
 
   function setVisualizer(id) {
     if (viz && vizId === id) return;
-    viz?.destroy();
+    viz?.destroy(); viz = null;
     vizId = id;
+    if (asleep) return; // en veille : créé au réveil
     viz = getVisualizer(id).create($('#viz'), { theme, reduceMotion: settings.ui.reduceMotion });
     $('#viz').dataset.viz = id;
     viz.ingest(current());
@@ -278,6 +280,7 @@ export function createDownloadsView(el, ctx) {
       const act = list.filter(d => isActive(d.state));
       selected = (act[act.length - 1] || list[list.length - 1] || {}).id ?? null;
     }
+    if (asleep) return list; // en veille : données à jour, rendu au réveil
     if (logId !== selected) loadLog();
     viz?.ingest(current());
     renderStage();
@@ -498,6 +501,7 @@ export function createDownloadsView(el, ctx) {
     if (atEnd) box.scrollTop = box.scrollHeight;
   }
   async function loadLog() {
+    if (asleep) return; // relu au réveil
     logId = selected;
     const box = $('#jList');
     box.innerHTML = '';
@@ -514,7 +518,7 @@ export function createDownloadsView(el, ctx) {
   }
   function onLog(byId) {
     const es = logId && byId?.[logId];
-    if (es?.length) appendLog(es);
+    if (es?.length && !asleep) appendLog(es); // en veille : relu en entier au réveil
   }
   $('#jCopy').addEventListener('click', () => {
     const txt = [...$('#jList').querySelectorAll('.jl')].map(r => r.textContent.replace(/^(\d\d:\d\d:\d\d)/, '$1 ')).join('\n');
@@ -662,6 +666,20 @@ export function createDownloadsView(el, ctx) {
     const id = vizId; vizId = null; viz?.destroy(); viz = null; setVisualizer(id); // textes dessinés dans le visualiseur
   }
 
+  // Veille (fenêtre réduite ou cachée) : le visualiseur est détruit (boucle d'animation arrêtée,
+  // contexte WebGL et mémoire graphique libérés) et plus rien n'est redessiné. Les instantanés
+  // reçus sont encore fusionnés dans list (l'appelant relit la liste complète avant le réveil).
+  // Au réveil : journal relu en entier (des lignes ont pu être retenues par Go), un rendu complet.
+  function setAsleep(b) {
+    if (b === asleep) return;
+    asleep = b;
+    if (b) { viz?.destroy(); viz = null; return; }
+    logId = null; // onSnapshot relit le journal
+    lastPanel = 0;
+    onSnapshot(list);
+    setVisualizer(vizId);
+  }
+
   applyDefaults();
   syncUrls();
   setVisualizer(settings.ui.visualizer);
@@ -671,6 +689,7 @@ export function createDownloadsView(el, ctx) {
     onSnapshot,
     onLog,
     select,
+    setAsleep,
     setVisualizer,
     setSettings(s) {
       const jChanged = settings.journal.enabled !== s.journal.enabled || settings.journal.level !== s.journal.level;

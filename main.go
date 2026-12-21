@@ -156,6 +156,10 @@ func main() {
 		System:    func() settings.System { return store.Get().System },
 		PauseAll:  func() { dl.PauseAll() },
 		ResumeAll: func() { dl.ResumeAll() },
+		Activity: func() desktop.Activity {
+			n, got, size, bps := dl.Activity()
+			return desktop.Activity{Count: n, Received: got, Size: size, Speed: bps}
+		},
 		OnShutdown: func() {
 			cancel()
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)

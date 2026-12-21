@@ -10,8 +10,10 @@
 //	backdrop   matériau de la fenêtre (Mica, acrylique) par DWM
 //	dialog     boîte de dialogue d'erreur fatale
 //	keepawake  demande d'alimentation (empêcher la mise en veille)
+//	mainwin    fenêtre principale : handle, réduite ou cachée (veille de l'interface)
 //	shell      ouvrir un fichier, un dossier, afficher un fichier dans l'Explorateur
 //	shellicon  icônes et miniatures de fichiers fournies par le shell
 //	toast      notifications Windows (envoi, icônes, nettoyage du registre)
 //	tray       icône de la zone de notification
+//	webview    page WebView2 cachée puis suspendue quand la fenêtre est réduite ou cachée
 package platform

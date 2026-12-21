@@ -47,10 +47,12 @@ function wailsApi() {
       toggleMaximise: () => rt.WindowToggleMaximise(),
       quit: () => rt.Quit(),
       hide: () => go.desktop.App.HideWindow(),
+      // fenêtre à l'écran (ni réduite ni cachée) ; les changements arrivent par l'événement win:visible
+      visible: () => go.desktop.App.WindowVisible(),
       openAppDir: () => go.desktop.App.OpenAppDir(),
-      // icône de la zone de notification : libellés du menu et info-bulle
+      // icône de la zone de notification : libellés du menu, et textes de l'info-bulle (calculée en Go)
       trayTexts: texts => go.desktop.App.SetTrayTexts(texts),
-      trayTip: text => go.desktop.App.SetTrayTip(text),
+      trayTipTexts: texts => go.desktop.App.SetTrayTipTexts(texts),
       // teinte des matériaux Windows (Mica, acrylique) et des barres de défilement natives
       theme: light => (light ? rt.WindowSetLightTheme() : rt.WindowSetDarkTheme()),
     },

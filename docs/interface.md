@@ -124,9 +124,28 @@ La barre de titre est en HTML. La zone déplaçable est marquée `style="--wails
 - **—** : si Réglages → Système → « Le bouton — cache la fenêtre » est actif (et l'icône affichée), `App.HideWindow` cache la fenêtre dans la zone de notification.
 - **×** (et Alt+F4) : `Quit` passe par `OnBeforeClose` côté Go (`App.beforeClose`) ; si « Le bouton × garde l'appli ouverte » est actif, la fenêtre est cachée au lieu de fermer. « Quitter » dans le menu de l'icône ferme vraiment.
 
+## Veille de l'interface (fenêtre réduite ou cachée)
+
+Wails v2 ne prévient pas WebView2 qu'une fenêtre sans cadre est réduite ou cachée : pour le navigateur, la page reste visible (`document.hidden` faux), elle continue de dessiner et garde sa mémoire. L'appli s'en charge :
+
+- **Suivi de la fenêtre** : `internal/platform/mainwin` suit la fenêtre Wails par `SetWinEventHook` (début et fin de réduction, fenêtre cachée ou affichée), sur un thread dédié, sans toucher à la procédure de fenêtre de Wails. `App.WindowVisible()` donne l'état au démarrage.
+- **À la réduction** (`App.followWindow`) :
+  1. les messages Go → page sont retenus (`pageGate` : le dernier de chaque nom) ;
+  2. la page reçoit `win:visible` `false` et s'endort (voir plus bas) ;
+  3. WebView2 est caché (`IsVisible = false`) : plus aucun dessin ;
+  4. 5 s plus tard, la page est suspendue (`TrySuspend`) : son processus est gelé et Windows peut récupérer sa mémoire. Le délai évite de suspendre une fenêtre réduite puis aussitôt rouverte.
+- **Au retour** : WebView2 est réaffiché (la page suspendue reprend d'elle-même), les messages retenus partent, puis `win:visible` `true`.
+- **Fenêtre lancée cachée ou réduite** (lancement avec Windows) : la page s'endort dès qu'elle est chargée (`OnDomReady`).
+- **Côté page** (`main.js`) : en veille, classe `asleep` sur `<html>` (plus d'animation CSS en boucle) et `downloads.setAsleep(true)` : le visualiseur est détruit (contexte WebGL libéré), plus rien n'est redessiné. Au réveil : la liste est relue en entier (`downloads.list`), le journal aussi, puis un seul rendu complet et le visualiseur est recréé. Dans un navigateur (`make ui`), un onglet caché (`document.hidden`) met aussi la page en veille.
+- **Ce qui continue** : le moteur, les notifications Windows, l'info-bulle de l'icône (calculée en Go, voir « Zone de notification »). Les notifications de l'appli émises pendant la veille : seule la dernière s'affiche au retour.
+
+L'accès au WebView2 de Wails passe par réflexion (`desktop/wails.go` : champs non publiés `chromium` et `mainWindow` du `Frontend` Windows de Wails v2.17). **À vérifier à chaque mise à jour de Wails** : si ces champs changent, le journal technique le dit au démarrage (« mise en pause de la page indisponible ») et seule la veille côté page reste active. Idem avec `wails dev`.
+
+Limite : « Afficher le bureau » (Win+D) ne réduit pas les fenêtres sous Windows 10/11 ; l'interface reste alors éveillée.
+
 ## Zone de notification
 
-Icône de l'exe à côté de l'horloge (`internal/platform/tray`). Clic : la fenêtre revient. Clic droit : Ouvrir, Tout mettre en pause, Tout reprendre, Quitter ; le menu suit le thème clair/sombre de Windows. Les libellés viennent de l'interface, dans sa langue (`App.SetTrayTexts`). L'info-bulle montre la progression (« 2 téléchargements · 45 % · 31,2 Mo/s »), calculée par l'interface à partir des instantanés, au plus une fois par seconde et seulement si le texte change (`App.SetTrayTip`).
+Icône de l'exe à côté de l'horloge (`internal/platform/tray`). Clic : la fenêtre revient. Clic droit : Ouvrir, Tout mettre en pause, Tout reprendre, Quitter ; le menu suit le thème clair/sombre de Windows. Les libellés viennent de l'interface, dans sa langue (`App.SetTrayTexts`). L'info-bulle montre la progression (« 2 téléchargements · 45 % · 31,2 Mo/s »), calculée en Go chaque seconde et envoyée seulement si le texte change (`App.tipLoop`) : la page peut dormir. Ses textes viennent de l'interface, dans sa langue (`App.SetTrayTipTexts` : textes, unité, séparateur décimal).
 
 ## Écran Réglages
 

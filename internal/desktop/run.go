@@ -34,6 +34,7 @@ func (a *App) Run(assets fs.FS, bindings []any) error {
 	if byWindows && sys.StartHidden && !startHidden {
 		startState = options.Minimised // pas d'icône pour retrouver une fenêtre cachée : simplement réduite
 	}
+	a.offscreenStart = startHidden || startState == options.Minimised
 
 	return wails.Run(&options.App{
 		Title:     a.name,
@@ -48,6 +49,7 @@ func (a *App) Run(assets fs.FS, bindings []any) error {
 		AssetServer:      &assetserver.Options{Assets: assets},
 		OnStartup:        a.startup,
 		OnShutdown:       a.shutdown,
+		OnDomReady:       a.domReady,
 		OnBeforeClose:    a.beforeClose,
 		StartHidden:      startHidden,
 		WindowStartState: startState,
