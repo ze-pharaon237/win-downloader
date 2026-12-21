@@ -9,22 +9,25 @@ BIN_DIR  := build/bin
 DIST_DIR := build/dist
 # Version : une seule source, info.productVersion de wails.json (X.Y.Z.W, W = numéro de build).
 # Lue aussi par main.go (go:embed) et par Wails (propriétés de l'exe) ; augmentée dans chaque PR vers main.
-VERSION  := $(shell sed -n 's/.*"productVersion": *"\([^"]*\)".*/\1/p' wails.json)
-SETUP    := $(DIST_DIR)/$(APP)-setup-$(VERSION).exe
-PORTABLE := $(DIST_DIR)/$(APP)-portable-$(VERSION).exe
+# W augmente de 1 à chaque make build (cible build-number), pas avec make release/installer/dist :
+# la CI (release.yml) construit ainsi exactement la version de wails.json.
+# Lue à chaque utilisation (=, pas :=) : les recettes qui suivent build-number voient le nouveau numéro.
+VERSION   = $(shell sed -n 's/.*"productVersion": *"\([^"]*\)".*/\1/p' wails.json)
+SETUP     = $(DIST_DIR)/$(APP)-setup-$(VERSION).exe
+PORTABLE  = $(DIST_DIR)/$(APP)-portable-$(VERSION).exe
 # Installateur WebView2 de Microsoft, fourni avec Wails (embarqué dans le setup pour les Windows qui ne l'ont pas)
 WEBVIEW2  = $(shell go list -m -f '{{.Dir}}' github.com/wailsapp/wails/v2)/internal/webview2runtime/MicrosoftEdgeWebview2Setup.exe
 SWAGGER  := github.com/swaggo/files/v2@v2.0.2
 
 # Cibles exécutées dans le conteneur dev
-DEV_TARGETS := version-check build release installer portable dist icons test vet tidy fmt ui swagger-ui
+DEV_TARGETS := version-check build-number build release installer portable dist icons test vet tidy fmt ui swagger-ui
 
 .PHONY: help clean i18n-check viz-check $(DEV_TARGETS)
 
 help:
 	@echo "À lancer depuis WSL : le conteneur dev est utilisé s'il tourne, sinon démarré puis arrêté à la fin."
 	@echo
-	@echo "make build      : compile build/bin/$(APP).exe (Windows amd64, avec devtools : clic droit → Inspecter), version $(VERSION)"
+	@echo "make build      : numéro de build + 1 dans wails.json, puis compile build/bin/$(APP).exe (Windows amd64, avec devtools : clic droit → Inspecter), version $(VERSION)"
 	@echo "make icons      : redessine l'icône de l'appli (build/appicon.png, build/windows/icon.ico) depuis le logo"
 	@echo "make i18n-check : vérifie les fichiers de langue (Node dans un conteneur jetable)"
 	@echo "make viz-check  : fait tourner les visualiseurs Canvas dans tous les états (idem)"
@@ -77,8 +80,16 @@ version-check:
 	@echo "$(VERSION)" | grep -Eq '^[0-9]{1,5}(\.[0-9]{1,5}){3}$$' \
 	  || { echo "wails.json : info.productVersion « $(VERSION) » doit être de la forme X.Y.Z.W"; exit 1; }
 
+# Numéro de build (W de info.productVersion) + 1 dans wails.json, avant chaque make build.
+build-number: version-check
+	@old="$(VERSION)"; \
+	new=$$(echo "$$old" | awk -F. '$$4 < 65535 { printf "%s.%s.%s.%d", $$1, $$2, $$3, $$4 + 1 }'); \
+	test -n "$$new" || { echo "wails.json : numéro de build déjà au maximum (65535) dans $$old"; exit 1; }; \
+	sed -i 's/\("productVersion": *"\)[^"]*"/\1'"$$new"'"/' wails.json; \
+	echo "→ version $$old → $$new"
+
 # Exe de développement : devtools de WebView2 actives (clic droit → Inspecter : console, erreurs JS).
-build: version-check
+build: build-number
 	wails build -platform windows/amd64 -skipbindings -trimpath -devtools -o $(APP).exe
 	@echo "→ $(BIN_DIR)/$(APP).exe (avec devtools)"
 

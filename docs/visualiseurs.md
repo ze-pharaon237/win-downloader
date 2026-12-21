@@ -73,7 +73,7 @@ Un téléchargement déjà avancé quand on le sélectionne ne « flashe » pas 
 
 Le téléchargement tourne dans un autre processus et n'attend jamais l'interface, mais le rendu consomme le processeur ou la carte graphique de la machine.
 
-- **Boucle économe** : `requestAnimationFrame` seulement s'il y a quelque chose qui bouge ; une seule image quand rien ne tourne (voir `wake()` dans le modèle). Le navigateur suspend la boucle quand la fenêtre est réduite ou cachée.
+- **Boucle économe** : `requestAnimationFrame` seulement s'il y a quelque chose qui bouge ; une seule image quand rien ne tourne (voir `wake()` dans le modèle). Fenêtre réduite ou cachée : le visualiseur est détruit (`destroy()`), puis recréé au retour ; `destroy()` doit donc tout libérer (boucle, `ResizeObserver`, écouteurs, contexte WebGL). Ne pas compter sur le navigateur : avec Wails v2, WebView2 croit la page toujours visible (voir docs/interface.md, « Veille de l'interface »).
 - **Aucune allocation par image** : tableaux typés et objets créés une fois, réutilisés. Pas de `getComputedStyle` ni de chaîne de police reconstruite à chaque image.
 - **Peindre l'incrémental** dans un calque hors écran (`drainFresh()`), puis copier le calque.
 - **Densité d'écran plafonnée à 2** (`devicePixelRatio`).

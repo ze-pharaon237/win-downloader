@@ -362,6 +362,8 @@ main { position: relative; min-height: 0 }
 .about small { color: var(--dim); font-family: var(--ui) }
 
 @media (prefers-reduced-motion: reduce) { .chip i, .row .st { animation: none } }
+/* veille (fenêtre réduite ou cachée) : plus d'animation en boucle. Les animations finies (notifications) continuent. */
+html.asleep .chip i, html.asleep .row .st, html.asleep .cp-row > i { animation: none }
 
 /* réglages : formulaires */
 .set-err { position: sticky; top: 0; z-index: 5; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--err) 14%, var(--bg)); border: 1px solid color-mix(in srgb, var(--err) 40%, transparent); color: var(--tx); margin-bottom: 8px; white-space: pre-line }

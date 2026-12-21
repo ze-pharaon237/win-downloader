@@ -4,7 +4,7 @@ import { applyTheme } from './core/theme.js';
 import { installTooltips } from './core/tooltip.js';
 import { toast } from './core/toast.js';
 import { setLang, t, translateDom } from './i18n/index.js';
-import { fmtPct, fmtRate } from './core/util.js';
+import { fmtNum1 } from './core/util.js';
 import { createDownloadsView } from './views/downloads.js';
 import { createSettingsView } from './views/settings.js';
 
@@ -37,31 +37,17 @@ function applySettings(s) {
   const relang = prev.ui.lang !== s.ui.lang && setLang(s.ui.lang);
   if (prev.ui.reduceMotion !== s.ui.reduceMotion) downloads.setReduceMotion(s.ui.reduceMotion);
   downloads.setSettings(s);
-  if (relang) { translateDom(document); downloads.relang(); trayTexts(); tipText = ''; }
+  if (relang) { translateDom(document); downloads.relang(); trayTexts(); }
   settingsView.render(s);
 }
 
-// Icône de la zone de notification : menu dans la langue de l'interface, et progression au survol
-// (au plus une mise à jour par seconde, seulement si le texte change).
-const trayTexts = () => api.win.trayTexts?.({ open: t('tray.open'), pauseAll: t('tray.pauseAll'), resumeAll: t('tray.resumeAll'), quit: t('tray.quit') });
-let tipText = '', tipAt = 0, tipLast = [], tipTimer = 0;
-function trayTip(list) {
-  tipLast = list;
-  const wait = 1000 - (performance.now() - tipAt);
-  if (wait > 0) { // trop tôt : on garde le dernier état pour plus tard (la fin d'un téléchargement n'est pas perdue)
-    if (!tipTimer) tipTimer = setTimeout(() => { tipTimer = 0; trayTip(tipLast); }, wait);
-    return;
-  }
-  tipAt = performance.now();
-  const run = list.filter(d => ['probing', 'checking', 'downloading', 'verifying', 'moving'].includes(d.state));
-  let txt = 'NgBlays - Downloader\n';
-  if (!run.length) txt += t('tray.idle');
-  else {
-    const size = run.reduce((a, d) => a + (d.size || 0), 0), got = run.reduce((a, d) => a + (d.received || 0), 0);
-    const spd = run.reduce((a, d) => a + (d.state === 'downloading' ? d.speed : 0), 0);
-    txt += t('tray.active', { n: run.length }) + (size ? ' · ' + fmtPct(Math.floor(got / size * 100)) : '') + ' · ' + fmtRate(spd);
-  }
-  if (txt !== tipText) { tipText = txt; api.win.trayTip?.(txt); }
+// Icône de la zone de notification, dans la langue de l'interface : libellés du menu, et textes de
+// l'info-bulle (« 2 téléchargements · 45 % · 31,2 Mo/s »). L'info-bulle est calculée en Go chaque
+// seconde : la page dort quand la fenêtre est cachée, justement quand l'info-bulle sert.
+function trayTexts() {
+  api.win.trayTexts?.({ open: t('tray.open'), pauseAll: t('tray.pauseAll'), resumeAll: t('tray.resumeAll'), quit: t('tray.quit') });
+  api.win.trayTipTexts?.({ idle: t('tray.idle'), one: t('tray.one'), many: t('tray.many'), pct: t('u.pct'),
+    rate: t('u.MBps'), decimal: fmtNum1(1.5).charAt(1) });
 }
 trayTexts();
 
@@ -73,13 +59,33 @@ const openDownload = id => { if (!id) return; showTab('downloads'); downloads.se
 
 api.on('settings:changed', applySettings);
 api.on('api:status', st => { info = { ...info, api: st }; downloads.setInfo(info); settingsView.setInfo(info); });
-api.on('downloader:snapshot', data => trayTip(downloads.onSnapshot(data.downloads, data.full !== false)));
+api.on('downloader:snapshot', data => downloads.onSnapshot(data.downloads, data.full !== false));
 api.on('downloader:log', data => downloads.onLog(data.entries));
 // notifications dans l'appli (le backend a déjà appliqué les réglages de chaque événement)
 api.on('notify:show', n => toast({ level: n.level, title: n.title, body: n.body, duration: n.duration,
   onClick: n.id ? () => openDownload(n.id) : undefined }));
 // clic sur une notification Windows : la fenêtre est déjà revenue au premier plan
 api.on('notify:click', r => openDownload(r?.id));
+
+// Veille de l'interface quand on ne la voit pas : fenêtre réduite ou cachée (signalé par Go, car
+// WebView2 croit la page toujours visible), ou onglet caché dans un navigateur (make ui).
+// Plus de visualiseur ni de rendu. Dans l'appli, Go cache puis suspend la page et retient ses
+// messages : au réveil, la liste est relue en entier avant de redessiner.
+let winVisible = true, winKnown = false, asleep = false, wakeSeq = 0;
+async function applyAsleep() {
+  const now = !winVisible || document.hidden;
+  if (now === asleep) return;
+  asleep = now;
+  document.documentElement.classList.toggle('asleep', asleep);
+  if (asleep) { downloads.setAsleep(true); return; }
+  const seq = ++wakeSeq;
+  try { const l = await api.downloads.list(); if (seq === wakeSeq && !asleep) downloads.onSnapshot(l); } catch { }
+  if (seq === wakeSeq && !asleep) downloads.setAsleep(false);
+}
+api.on('win:visible', v => { winKnown = true; winVisible = v !== false; applyAsleep(); });
+document.addEventListener('visibilitychange', applyAsleep);
+// état de départ (fenêtre lancée cachée ou réduite), sauf si l'événement est déjà arrivé
+api.win.visible?.().then(v => { if (!winKnown) { winVisible = v !== false; applyAsleep(); } }, () => { });
 
 downloads.onSnapshot(await api.downloads.list());
 api.downloads.warning().then(w => { if (w) $('#formErr').textContent = w; });

@@ -211,6 +211,6 @@ export default {
     's.sys.screen': 'Garder aussi l\'écran allumé', 's.sys.screen.sub': 'Pendant un téléchargement seulement.',
     // icône de la zone de notification
     'tray.open': 'Ouvrir', 'tray.pauseAll': 'Tout mettre en pause', 'tray.resumeAll': 'Tout reprendre', 'tray.quit': 'Quitter',
-    'tray.idle': 'Aucun téléchargement en cours', 'tray.active': p => `${p.n} téléchargement${s(p.n)}`,
+    'tray.idle': 'Aucun téléchargement en cours', 'tray.one': '1 téléchargement', 'tray.many': '{n} téléchargements',
   },
 };

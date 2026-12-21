@@ -798,6 +798,28 @@ func (m *Module) remove(id string, deleteFile bool) error {
 	return nil
 }
 
+// Activity : téléchargements en cours (états actifs) : nombre, octets reçus et taille totale
+// (0 si inconnue), débit des téléchargements en phase de téléchargement. Pour l'info-bulle de
+// l'icône ; seuls les actifs sont figés, l'historique ne coûte rien.
+func (m *Module) Activity() (count int, received, size int64, speed float64) {
+	m.mu.Lock()
+	list := slices.Clone(m.list)
+	m.mu.Unlock()
+	for _, d := range list {
+		if !d.isActive() {
+			continue
+		}
+		s := d.snapshot(0)
+		count++
+		received += s.Received
+		size += s.Size
+		if s.State == Downloading {
+			speed += s.Speed
+		}
+	}
+	return
+}
+
 func (m *Module) snapshots() []Snapshot {
 	m.mu.Lock()
 	list := slices.Clone(m.list)

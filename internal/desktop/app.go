@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -23,11 +24,17 @@ import (
 	"ngblays-downloader/internal/core"
 	"ngblays-downloader/internal/platform/autostart"
 	"ngblays-downloader/internal/platform/backdrop"
+	"ngblays-downloader/internal/platform/mainwin"
 	"ngblays-downloader/internal/platform/shell"
 	"ngblays-downloader/internal/platform/toast"
 	"ngblays-downloader/internal/platform/tray"
+	"ngblays-downloader/internal/platform/webview"
 	"ngblays-downloader/internal/settings"
 )
+
+// suspendAfter : délai entre la mise en pause de la page (fenêtre réduite ou cachée) et sa
+// suspension. Une fenêtre réduite puis aussitôt rouverte n'a pas à attendre le réveil de la page.
+const suspendAfter = 5 * time.Second
 
 // App ne gère que la fenêtre : cycle de vie, pont bus → interface, boîtes de dialogue natives,
 // notifications Windows. Aucune méthode métier ici : chaque module expose ses propres méthodes au JS.
@@ -50,6 +57,21 @@ type App struct {
 	sys      func() settings.System
 	tray     *tray.Tray
 	quitting atomic.Bool // « Quitter » demandé : la fermeture ne se transforme plus en « cacher »
+
+	// Fenêtre réduite ou cachée : l'interface se met en veille (événement win:visible), la page
+	// WebView2 est cachée puis suspendue, et les messages Go → page attendent son retour.
+	winVisible     atomic.Bool
+	winSig         chan struct{} // winVisible a changé : followWindow l'applique
+	winStop        func()
+	offscreenStart bool          // lancée cachée ou réduite : la page s'endort dès qu'elle est chargée
+	page           *webview.Page // nil : la page ne peut pas être mise en pause (voir wailsWebView)
+	gate           pageGate
+
+	// Info-bulle de l'icône : calculée ici (la page peut dormir), textes fournis par l'interface.
+	activity func() Activity
+	tipTexts atomic.Pointer[TrayTipTexts]
+
+	done chan struct{} // fermé à l'arrêt : fin des goroutines de la fenêtre
 }
 
 // Info est ce que l'interface a besoin de savoir sur l'appli elle-même.
@@ -65,7 +87,11 @@ type Info struct {
 	Tray         bool       `json:"tray" doc:"Icône dans la zone de notification disponible (Windows)"`
 }
 
-const EventNotifyClick = "notify:click"
+const (
+	EventNotifyClick = "notify:click"
+	// EventWindowVisible : la fenêtre passe à l'écran (true) ou est réduite / cachée (false).
+	EventWindowVisible = "win:visible"
+)
 
 // Config : ce que l'assemblage (main.go) fournit à la fenêtre.
 type Config struct {
@@ -76,6 +102,7 @@ type Config struct {
 	Glass      func() settings.Glass  // transparence courante
 	System     func() settings.System // Réglages → Système courant
 	PauseAll   func()                 // menu de l'icône
+	Activity   func() Activity        // téléchargements en cours : info-bulle de l'icône
 	ResumeAll  func()                 // menu de l'icône
 	OnShutdown func()                 // arrêt des modules, à la fermeture de la fenêtre
 }
@@ -83,7 +110,8 @@ type Config struct {
 func New(bus *core.Bus, c Config) *App {
 	c.Info.Backdrop, c.Info.Tray = backdrop.Supported(), tray.Supported
 	a := &App{bus: bus, name: c.Name, info: c.Info, apiStatus: c.APIStatus, forced: c.Forced,
-		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown}
+		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown, activity: c.Activity,
+		winSig: make(chan struct{}, 1), done: make(chan struct{})}
 	if tray.Supported {
 		a.tray = tray.New(c.Name, tray.Actions{
 			Open:      func() { a.focus(options.SecondInstanceData{}) },
@@ -95,23 +123,117 @@ func New(bus *core.Bus, c Config) *App {
 	return a
 }
 
-// startup relaie chaque événement du bus vers le JS (runtime.EventsOn côté interface).
+// startup relaie chaque événement du bus vers le JS (runtime.EventsOn côté interface), sauf
+// pendant que la page dort (pageGate).
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	a.unsub = a.bus.Subscribe(func(e core.Event) { runtime.EventsEmit(ctx, e.Name, e.Data) })
+	a.unsub = a.bus.Subscribe(a.toPage)
 	core.Log.Infof("fenêtre prête")
 	if a.glass != nil {
 		a.ApplyGlass(a.glass())
 	}
+	if c, invoke, err := wailsWebView(ctx); err != nil {
+		core.Log.Warnf("mise en pause de la page indisponible : %v", err)
+	} else if a.page, err = webview.New(c, invoke); err != nil {
+		core.Log.Warnf("mise en pause de la page indisponible : %v", err)
+	}
+	a.watchWindow()
+	go a.followWindow()
 	if a.tray != nil {
 		if err := a.tray.Start(); err != nil {
 			core.Log.Warnf("zone de notification : %v", err)
 			a.tray = nil
 		} else {
 			a.tray.Show(a.sys().Tray)
+			go a.tipLoop()
 		}
 	}
 }
+
+// domReady : page chargée. Fenêtre lancée cachée ou réduite : la page s'endort tout de suite,
+// aucun changement de visibilité ne viendra le déclencher.
+func (a *App) domReady(context.Context) {
+	if a.offscreenStart && !mainwin.Visible() {
+		a.setWinVisible(false)
+	}
+}
+
+// toPage : message Go → page, retenu tant que la page dort.
+func (a *App) toPage(e core.Event) { a.gate.send(e, a.emitNow) }
+
+func (a *App) emitNow(e core.Event) { runtime.EventsEmit(a.ctx, e.Name, e.Data) }
+
+// watchWindow suit la fenêtre : réduite ou cachée, puis de retour. Wails v2 ne le signale pas à
+// WebView2, pour qui la page reste visible et continue de dessiner.
+func (a *App) watchWindow() {
+	stop, err := mainwin.Watch(a.setWinVisible)
+	if err != nil {
+		core.Log.Warnf("surveillance de la fenêtre : %v", err)
+		return
+	}
+	a.winStop = stop
+}
+
+// setWinVisible note l'état et réveille followWindow. Les changements rapprochés sont regroupés :
+// seul le dernier compte. Rend la main tout de suite (appelée par le thread de surveillance).
+func (a *App) setWinVisible(v bool) {
+	a.winVisible.Store(v)
+	select {
+	case a.winSig <- struct{}{}:
+	default: // un signal attend déjà : il lira le dernier état
+	}
+}
+
+// followWindow applique les changements, un à la fois.
+//   - Réduite ou cachée : les messages Go → page sont retenus, l'interface est prévenue
+//     (win:visible false : elle détruit son visualiseur), la page est cachée (WebView2 cesse de
+//     dessiner), puis suspendue après suspendAfter (Windows peut récupérer sa mémoire).
+//   - De retour : la page est réaffichée (et reprend), reçoit les messages retenus, puis
+//     win:visible true (elle relit la liste et le journal, et redessine).
+//
+// Toutes les commandes passent par le thread de la fenêtre, dans l'ordre : la page reçoit
+// win:visible false avant d'être cachée.
+func (a *App) followWindow() {
+	shown := true // état appliqué à la page
+	var suspend *time.Timer
+	for {
+		select {
+		case <-a.done:
+			if suspend != nil {
+				suspend.Stop()
+			}
+			return
+		case <-a.winSig:
+		}
+		v := a.winVisible.Load()
+		if v == shown {
+			continue
+		}
+		shown = v
+		if !v {
+			a.gate.close()
+			a.emitNow(core.Event{Name: EventWindowVisible, Data: false})
+			if a.page != nil {
+				a.page.Hide()
+				suspend = time.AfterFunc(suspendAfter, a.page.Suspend)
+			}
+			continue
+		}
+		if suspend != nil {
+			suspend.Stop() // déjà parti : WebView2 refuse de suspendre une page visible, ou Show la réveille
+			suspend = nil
+		}
+		if a.page != nil {
+			a.page.Show()
+		}
+		a.gate.open(a.emitNow)
+		a.emitNow(core.Event{Name: EventWindowVisible, Data: true})
+	}
+}
+
+// WindowVisible : la fenêtre est à l'écran (ni réduite ni cachée). L'interface le demande au
+// démarrage, puis suit l'événement win:visible.
+func (a *App) WindowVisible() bool { return mainwin.Visible() }
 
 // trayOn : l'icône est affichée, donc la fenêtre peut être cachée sans être perdue.
 func (a *App) trayOn() bool { return a.tray != nil && a.sys != nil && a.sys().Tray }
@@ -158,10 +280,30 @@ func (a *App) SetTrayTexts(t tray.Texts) {
 	}
 }
 
-// SetTrayTip : info-bulle de l'icône (progression), préparée par l'interface.
-func (a *App) SetTrayTip(s string) {
-	if a.tray != nil {
-		a.tray.SetTip(s)
+// SetTrayTipTexts : textes de l'info-bulle de l'icône, dans la langue de l'interface.
+func (a *App) SetTrayTipTexts(t TrayTipTexts) { a.tipTexts.Store(&t) }
+
+// tipLoop : info-bulle de l'icône (« 2 téléchargements · 45 % · 31,2 Mo/s »), recalculée chaque
+// seconde et envoyée seulement si elle change. En Go et non dans la page : celle-ci dort quand la
+// fenêtre est cachée, justement quand l'info-bulle sert.
+func (a *App) tipLoop() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	last := ""
+	for {
+		select {
+		case <-a.done:
+			return
+		case <-t.C:
+		}
+		texts := a.tipTexts.Load()
+		if texts == nil || a.activity == nil {
+			continue // textes pas encore reçus : l'info-bulle garde le nom de l'appli
+		}
+		if s := trayTip(a.name, *texts, a.activity()); s != last {
+			last = s
+			a.tray.SetTip(s)
+		}
 	}
 }
 
@@ -182,6 +324,10 @@ func (a *App) ApplyGlass(g settings.Glass) {
 }
 
 func (a *App) shutdown(context.Context) {
+	close(a.done)
+	if a.winStop != nil {
+		a.winStop()
+	}
 	if a.tray != nil {
 		a.tray.Close()
 	}
@@ -270,7 +416,8 @@ func (a *App) onNotificationClick(r runtime.NotificationResult) {
 	}
 	a.focus(options.SecondInstanceData{})
 	id, _ := r.Response.UserInfo["id"].(string)
-	runtime.EventsEmit(a.ctx, EventNotifyClick, map[string]string{"id": id})
+	// la fenêtre revient à l'instant : la page peut dormir encore, le message attendra son réveil
+	a.toPage(core.Event{Name: EventNotifyClick, Data: map[string]string{"id": id}})
 }
 
 // CleanupNotifications retire l'enregistrement Windows des notifications (registre HKCU, icône
