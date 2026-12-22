@@ -5,6 +5,11 @@
 | `config.ini` | `ngblays-downloader.exe`, au démarrage | Déploiement : onglet Dev, valeurs **forcées** | Toi, à la main (créé commenté au premier lancement) |
 | `settings.json` | `ngblays-downloader.exe` | **Toutes** les préférences de l'appli | L'écran **Réglages** (ou l'API `PUT /api/settings`) |
 | `downloads.json` (fichier d'état, déplaçable) | `ngblays-downloader.exe` | Liste des téléchargements, pour les reprendre après une fermeture | Le moteur |
+| `torrents/torrents.json` | `ngblays-downloader.exe` | Liste des torrents (ordre de la file, fichiers choisis, pause, envoyé / reçu), pour les reprendre après une fermeture | Le module torrent |
+| `torrents/meta/<empreinte>.torrent` | `ngblays-downloader.exe` | Métadonnées de chaque torrent : un magnet repris ne les recherche pas | Le module torrent |
+| `torrents/trackerlist.json` | `ngblays-downloader.exe` | Copie des listes de trackers lues sur les pages réglées (Réglages → Torrents), pour fonctionner hors ligne | Le module torrent |
+| `torrents/.torrent.bolt.db` | `ngblays-downloader.exe` | Pièces vérifiées de tous les torrents : la reprise ne relit pas les fichiers | Le moteur torrent (anacrolix) |
+| `torrents/journaux/` | toi | Journal détaillé des torrents (mode Dev, voir [torrent.md](torrent.md#journal-détaillé-mode-dev)) | Le moteur torrent |
 | `logs/ngblays-downloader.log` (déplaçable) | toi | Journal technique : Wails + backend | L'appli |
 | `logs/telechargements/<id>.jsonl` (dossier déplaçable) | l'écran, toi | Journal de chaque téléchargement | Le moteur |
 | `cache/notifications/` | Windows | Icônes des notifications Windows (une par type d'événement), recréées au besoin | L'appli |
@@ -56,6 +61,31 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
     "reduceMotion": false,
     "connPanel": true,                // panneau des débits par connexion
     "sidePanel": true,                // colonne de droite ouverte
+    "layouts": {                      // disposition des panneaux par onglet (absent = par défaut), voir interface.md
+      "torrents": {
+        "v": 2,                       // version ; sans v : ancienne disposition à 3 zones, convertie par l'interface
+        "left":   { "panes": [], "active": "" },          // colonne de gauche, en haut
+        "leftB":  { "panes": [], "active": "" },          // colonne de gauche, en bas
+        "center": { "panes": ["list", "general"], "active": "list" },
+        "right":  { "panes": [], "active": "" },          // colonne de droite, en haut
+        "rightB": { "panes": [], "active": "" },          // colonne de droite, en bas
+        "bottom": { "panes": ["peers", "files", "trackers"], "active": "peers" },
+        "leftW": 0.22,                // part de la largeur pour la colonne de gauche ; 0 = défaut
+        "rightW": 0.26,               // part de la largeur pour la colonne de droite (gauche + droite : 0,95 au plus)
+        "bottomH": 0.42,              // part de la hauteur pour la zone du bas ; 0 = défaut
+        "leftH": 0.5,                 // part de la colonne de gauche pour sa zone du haut ; 0 = défaut
+        "rightH": 0.5,
+        "leftFull": false,            // colonne de gauche jusqu'en bas (sinon au-dessus de la zone du bas)
+        "rightFull": false
+      }
+    },
+    "tables": {                       // colonnes des tableaux (absent = par défaut) : torrents-list, -peers, -lost, -files, -trackers
+      "torrents-list": {
+        "cols": { "hash": true, "ratio": false },  // colonne affichée ou masquée (absente = par défaut)
+        "order": ["name", "progress", "size"],      // ordre choisi (glisser un en-tête) ; colonne absente : après sa voisine par défaut
+        "widths": { "name": 320 }                   // largeur choisie, 20 à 2000 px
+      }
+    },
     "glass": {                        // transparence de la fenêtre, indépendante du thème
       "enabled": false,
       "effect": "acrylic",            // acrylic (flou) | mica | tabbed (Mica alternatif) | clear (verre net, sans flou)
@@ -79,6 +109,36 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
     "limitOn": false,                 // plafond de débit global activé (bouton à côté des chiffres)
     "limitMBps": 20,                  // 1 à 10000 Mo/s, gardé quand le plafond est désactivé
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) … Chrome/131.0.0.0 Safari/537.36"  // une ligne, 512 caractères max.
+  },
+  "torrents": {                       // module torrent, indépendant des téléchargements HTTP
+    "dir": "C:\\Users\\moi\\Downloads\\Torrents",
+    "maxActive": 3,                   // 1 à 16 torrents en téléchargement ; le seed ne compte pas
+    "askFiles": true,                 // choisir les fichiers avant de démarrer
+    "associate": false,               // ouvrir les .torrent et liens magnet: avec l'appli (registre HKCU\Software\Classes)
+    "upLimitOn": false,               // plafond d'envoi (sinon illimité ; jamais « aucun envoi »)
+    "upLimitKiB": 1024,               // 10 à 1000000 Kio/s, gardé quand le plafond est désactivé
+    "seedUntil": "ratio",             // done (fin du téléchargement) | ratio | always
+    "seedRatio": 1,                   // 0,1 à 100
+    "trackers": [],                   // ajoutés à chaque torrent public : udp://, http(s)://, wss://
+    "trackerLists": [],               // 20 pages (http(s)://) au plus qui listent des trackers, relues chaque jour
+                                      // (ancien « trackersURL », une seule page : repris automatiquement)
+    "net": {                          // un changement redémarre le moteur torrent
+      "port": 23456,                  // 1024 à 65535, tiré au hasard au premier lancement
+      "upnp": true, "utp": true, "dht": true, "pex": true, "lsd": false,
+      "encryption": "prefer"          // prefer | require | off
+    },
+    "tuning": {                       // valeurs validées par les essais (bouton « Valeurs recommandées »)
+      "conns": 150,                   // 10 à 500 connexions par torrent
+      "pipeMiB": 512,                 // 64, 128, 256, 512, 1024 ou 0 (illimité) : pièces en cours
+      "dialRate": 30,                 // 1 à 200 tentatives de connexion par seconde
+      "halfOpen": 150,                // 5 à 500 ouvertures simultanées par torrent
+      "halfOpenTotal": 300,           // 10 à 1000 au total
+      "dialTimeoutSec": 7,            // 3 à 60 : pair muet abandonné après
+      "retry": true,                  // relancer les pairs (peers.go)
+      "retryDelaySec": 60,            // 10 à 600, multiplié par le nombre d'échecs
+      "retryMaxFails": 3,             // 1 à 10 échecs avant d'oublier un pair
+      "lowReserve": 50                // 0 à 1000 : sous cette réserve, annonce forcée (au plus toutes les 2 min)
+    }
   },
   "system": {
     "tray": true,                     // icône dans la zone de notification
@@ -110,7 +170,9 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
   "dev": {                            // appliqué seulement si config.ini : onglet_dev = true
     "testFile": true,                 // /dev/testfile et le bouton « Fichier de test »
     "logFile": "C:\\Outils\\ngblays-downloader\\logs\\ngblays-downloader.log",
-    "logLevel": "info"                // error | warn | info | debug | trace
+    "logLevel": "info",               // error | warn | info | debug | trace
+    "torrentJournal": false           // journal détaillé des torrents (pairs, coupures, état d'anacrolix),
+                                      // dans torrents\journaux à côté de l'exe ; recrée le moteur
   }
 }
 ```
@@ -126,6 +188,9 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
 | Écriture sur le disque (Mio, délai) | Immédiat. Voir [moteur.md](moteur.md#écriture-sur-le-disque). |
 | Vérification des fichiers | Immédiat ; un changement déclenche aussi une vérification. |
 | Plafond de débit global | Immédiat, pour toutes les connexions en cours. |
+| Torrents : dossier | Pour les **nouveaux** torrents. Le dossier est créé ; impossible → refusé. |
+| Torrents : liste de trackers par adresse | La page est relue tout de suite, puis chaque jour. Un échec garde la liste précédente et réessaie une heure après. |
+| Torrents : réseau (port, UPnP, uTP, DHT, PEX, LSD, chiffrement) | Redémarre le moteur torrent (fixé à la création du client anacrolix). |
 | Système : icône, × et — | Immédiat. Icône retirée alors que la fenêtre est cachée : la fenêtre revient. |
 | Système : lancement avec Windows | Immédiat (valeur du registre écrite ou retirée). |
 | Système : reprise au démarrage | Au prochain démarrage. |
@@ -160,6 +225,10 @@ Le fichier est créé avec les droits `0600` : il contient le jeton.
 ## Lancement avec Windows et registre
 
 **Réglages → Système → Lancer avec Windows** écrit la valeur `ngblays-downloader` sous `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` (sans droits administrateur) : `"<chemin de l'exe>" --autostart`. Elle est réécrite à chaque démarrage tant que le réglage est actif (l'exe a pu être déplacé). Désactiver le réglage retire la valeur seulement si elle désigne **cet** exe : une autre copie de l'appli garde son propre réglage. Le désinstalleur la retire. Avec `--autostart` et « Démarrer caché », la fenêtre ne s'ouvre pas : seule l'icône de la zone de notification apparaît (sans icône, la fenêtre démarre simplement réduite).
+
+**Réglages → Torrents → Ouvrir les .torrent et les liens magnet** (`torrents.associate`) écrit sous `HKEY_CURRENT_USER\Software\Classes`, sans droits administrateur : le type `NgBlaysDownloader.torrent` (et `.torrent` qui le désigne), le protocole `magnet` et `NgBlaysDownloader.magnet`, tous avec la commande `"<chemin de l'exe>" "%1"`, plus `Software\NgBlays\Downloader\Capabilities` et une valeur `NgBlays Downloader` dans `Software\RegisteredApplications` pour que l'appli figure dans Paramètres → Applications par défaut. Réécrit à chaque démarrage tant que le réglage est actif. Windows garde le choix fait auparavant par l'utilisateur (clé `UserChoice`, protégée) : si une autre application ouvrait déjà les `.torrent` ou les liens magnet, le réglage l'indique, et le bouton « Applications par défaut… » ouvre la page de Windows où choisir l'appli. Désactiver le réglage retire seulement ce qui désigne **cet** exe ; le désinstalleur retire aussi ce qui porte la marque de l'appli (valeur `NgBlaysOwner`).
+
+L'exe lancé avec des liens magnet ou des chemins `.torrent` en arguments les ajoute à l'onglet Torrents, comme le formulaire. Si l'appli tourne déjà, la nouvelle instance lui passe ses arguments et s'arrête : la fenêtre revient au premier plan sur l'onglet Torrents, le torrent sélectionné. Un doublon ou un refus est signalé par une notification.
 
 C'est, avec l'enregistrement des notifications Windows, la seule chose que l'appli range hors de son dossier.
 

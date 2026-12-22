@@ -377,6 +377,16 @@ html.asleep .chip i, html.asleep .row .st, html.asleep .cp-row > i { animation: 
 .fc .path { flex: 1; min-width: 0 } .fc .num { width: 76px; font-weight: 600; font-size: 13px }
 .fc .path:focus, .fc .num:focus { border-color: var(--accent) }
 .fc .range { color: var(--dim); font-size: 11.5px }
+.frow.off { opacity: .45; transition: opacity .2s }
+.frow-top { align-items: start }
+.fc textarea.lines { resize: vertical; min-height: 92px; max-height: 320px; line-height: 1.55; white-space: pre; overflow: auto }
+.fc textarea.lines:focus { border-color: var(--accent) }
+.hint.tlist { margin: 4px 14px 12px }
+ul.tlist { list-style: none; padding: 0 } ul.tlist li { margin: 2px 0; overflow-wrap: anywhere }
+.frow-top .fc > .btn { align-self: start }
+/* pastille d'activité d'un onglet : verte pendant un téléchargement, discrète pendant le seed seul */
+.tabs button .tab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; vertical-align: 1px; background: var(--ok); box-shadow: 0 0 6px var(--ok) }
+.tabs button .tab-dot.seed { background: var(--mut); box-shadow: none; opacity: .7 }
 .toggle small .bad { color: var(--err) }
 .toggle a { color: var(--accent) }
 .custom { margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
@@ -389,8 +399,187 @@ html.asleep .chip i, html.asleep .row .st, html.asleep .cp-row > i { animation: 
 .cpick.sm input { width: 30px; height: 30px }
 .cfrom { margin-top: 14px; display: flex; gap: 6px; align-items: center; color: var(--mut); font-size: 12px }
 
+/* ---------- mise en page à zones (core/layout.js) ---------- */
+/* une grille 5 × 3 ; la place de chaque élément est posée par layout.js (grid-column / grid-row) */
+.lay { display: grid; min-height: 0 }
+.lh-v { cursor: col-resize } .lh-h, .lh-s { cursor: row-resize }
+/* colonnes gauche et droite : une zone en haut, une en bas, ou une seule qui prend tout */
+.lay-col { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+.lay-col > .lz { min-height: 0 }
+.lh-s { flex: none; height: 6px }
+/* bouton d'angle : la colonne descend jusqu'en bas ou s'arrête au-dessus du bas */
+.lay-full { all: unset; position: absolute; bottom: 4px; z-index: 3; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 5px;
+  color: var(--dim); opacity: .35; cursor: pointer; background: color-mix(in srgb, var(--bg) 80%, transparent); transition: opacity .15s, color .15s }
+.lay-full svg { width: 11px; height: 11px }
+.lay-col[data-col=left] .lay-full { left: 4px } .lay-col[data-col=right] .lay-full { right: 4px }
+.lay-col:hover .lay-full { opacity: .7 }
+.lay-full:hover, .lay-full:focus-visible { opacity: 1; color: var(--accent) }
+.lay-full:focus-visible { outline: 1px solid var(--accent) }
+.lay [hidden] { display: none !important }
+.lz { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel); overflow: hidden; transition: border-color .12s, background .12s }
+.lz-tabs { position: relative; flex: none; display: flex; gap: 2px; padding: 5px 6px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none }
+.lz-tabs::-webkit-scrollbar { display: none }
+.lz-tab { all: unset; flex: none; position: relative; padding: 6px 11px 7px; border-radius: 7px 7px 0 0; cursor: pointer; white-space: nowrap;
+  font: 700 10.5px var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); transition: color .12s }
+.lz-tab:hover { color: var(--mut) }
+.lz-tab.on { color: var(--tx) }
+.lz-tab.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent) }
+.lz-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px }
+.lz-tab.lifted { opacity: .35 }
+.lz-body { position: relative; flex: 1; min-height: 0 }
+.lp { position: absolute; inset: 0; overflow: auto }
+/* poignées : un trait discret au milieu, plus marqué au survol et pendant le glisser */
+.lh { position: relative; outline: 0 }
+.lh::after { content: ""; position: absolute; border-radius: 2px; background: var(--line); transition: background .15s }
+.lh-v::after { left: 2px; top: 50%; width: 2px; height: 34px; margin-top: -17px }
+.lh-h::after, .lh-s::after { top: 2px; left: 50%; height: 2px; width: 34px; margin-left: -17px }
+.lh:hover::after, .lh:focus-visible::after, .lh.on::after { background: var(--accent) }
+/* glisser un onglet : zones vides en pointillés, zone visée en surbrillance, repère d'insertion */
+.lay.dragging { cursor: grabbing }
+.lay.dragging .lz { cursor: grabbing }
+.lz-drop { display: none }
+.lay.dragging .lz.lz-empty { border-style: dashed; background: none }
+.lay.dragging .lz.lz-empty .lz-tabs { display: none }
+.lay.dragging .lz.lz-empty .lz-drop { display: grid; place-items: center; flex: 1; color: var(--dim); font-size: 12px }
+.lz.drop { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 6%, transparent) }
+.lz.drop .lz-drop { color: var(--accent) }
+.lz-mark { position: absolute; top: 5px; bottom: 3px; width: 2px; border-radius: 2px; background: var(--accent); pointer-events: none }
+.lz-ghost { position: fixed; left: 0; top: 0; z-index: 120; pointer-events: none; padding: 5px 10px; border-radius: 7px;
+  font: 700 10.5px var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--tx);
+  background: color-mix(in srgb, var(--bg) 88%, var(--accent) 12%); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 10px 28px -12px rgba(0,0,0,.7) }
+/* menu du clic droit sur un onglet */
+.lz-menu { position: fixed; z-index: 110; min-width: 190px; padding: 5px; border-radius: 10px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 92%, var(--tx) 8%); backdrop-filter: blur(16px); box-shadow: 0 14px 40px -18px rgba(0,0,0,.75) }
+.lz-menu button { all: unset; display: block; width: 100%; box-sizing: border-box; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; cursor: pointer }
+.lz-menu button:hover, .lz-menu button:focus-visible { background: color-mix(in srgb, var(--accent) 16%, transparent) }
+.lz-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px }
+.lz-menu .lz-check { display: flex; align-items: center; gap: 4px }
+.lz-menu .lz-check i { flex: none; width: 16px; font-style: normal; color: var(--accent) }
+/* ---------- tableaux triables à défilement virtuel (core/table.js) ---------- */
+.tbl { position: relative; height: 100%; overflow: auto; outline: 0 }
+.tbl:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent) }
+.tbl-h { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: var(--cols); min-width: var(--minw);
+  background: color-mix(in srgb, var(--bg) 92%, var(--tx) 3%); border-bottom: 1px solid var(--line) }
+.tbl-th { all: unset; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 6px 8px; cursor: pointer; white-space: nowrap;
+  font: 700 10px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--dim) }
+.tbl-th span { overflow: hidden; text-overflow: ellipsis }
+.tbl-th:hover:not(:disabled) { color: var(--mut) }
+.tbl-th.on { color: var(--tx) }
+.tbl-th i { font-style: normal; color: var(--accent); font-size: 10px }
+.tbl-th.n { justify-content: flex-end }
+.tbl-th[data-nosort] { cursor: default }
+.tbl-th { position: relative }
+.tbl-rz { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; z-index: 2; cursor: col-resize }
+.tbl-rz::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 3.5px; width: 1px; background: var(--line) }
+.tbl-th:hover .tbl-rz::after, .tbl-resizing .tbl-rz::after { background: color-mix(in srgb, var(--accent) 60%, transparent) }
+.tbl-resizing, .tbl-resizing * { cursor: col-resize !important; user-select: none }
+.tbl-menu button { display: flex; align-items: center; gap: 4px }
+.tbl-menu { box-sizing: border-box; display: flex; flex-direction: column }
+/* colonnes du menu : rangées de haut en bas puis de gauche à droite ; défilement horizontal si trop large */
+.tbl-mcols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(180px, max-content); column-gap: 4px; overflow-x: auto; overflow-y: hidden; min-width: 0 }
+.tbl-mfoot { display: flex; flex-wrap: wrap; gap: 0 4px }
+.tbl-mfoot button { width: auto; flex: 1 1 auto; white-space: nowrap }
+.tbl-mcols button { white-space: nowrap }
+/* glisser un en-tête : la colonne levée s'estompe, un trait marque la place */
+.tbl-th.lifted { opacity: .35 }
+.tbl-moving, .tbl-moving * { cursor: grabbing !important; user-select: none }
+.tbl-mark { position: absolute; top: 3px; bottom: 3px; width: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 3 }
+.tbl-menu button i { flex: none; width: 16px; font-style: normal; color: var(--accent) }
+.tbl-menu button:disabled { opacity: .45; cursor: default }
+.tbl-full { grid-template-columns: 1fr }
+.tbl-fc { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; font-size: 12px; color: var(--tx) }
+.tbl-fc .q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin-right: 4px }
+.tbl-fc .btn.sm { padding: 2px 9px; font-size: 11.5px }
+.tbl-acts { display: flex; gap: 1px; justify-content: flex-end; overflow: visible }
+.tbl-acts .ib { width: 22px; height: 22px }
+.tbl-acts .ib svg { width: 13px; height: 13px }
+.tbl-c.acts { overflow: visible; padding: 0 4px }
+.tbl-in { position: relative; min-width: var(--minw) }
+.tbl-rows { position: absolute; left: 0; right: 0; top: 0 }
+.tbl-r { display: grid; grid-template-columns: var(--cols); height: var(--rowh); align-items: center; color: var(--mut);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent) }
+.tbl-r:hover { background: color-mix(in srgb, var(--tx) 4%, transparent) }
+.tbl-r.is-sel { background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--tx) }
+.tbl-r.on { color: var(--tx) }
+.tbl-c { min-width: 0; padding: 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px }
+.tbl-c.n { text-align: right; font: 11.5px var(--mono); font-variant-numeric: tabular-nums }
+.tbl-c.mono { font: 11.5px var(--mono) }
+.tbl-c small { color: var(--dim); font-size: 10.5px }
+.tbl-empty { padding: 22px 16px; text-align: center; color: var(--dim); font-size: 12px }
+.tb-bar { display: inline-block; width: 54px; height: 4px; border-radius: 4px; vertical-align: middle; overflow: hidden; background: color-mix(in srgb, var(--tx) 9%, transparent) }
+.tb-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px }
+.tbl-c .pc { margin-left: 7px; font: 11px var(--mono); color: var(--mut) }
+.tbl-c .cb { vertical-align: middle }
+.tbl-c .cb span { width: 15px; height: 15px; border-radius: 4px }
+.tbl-c .lock { width: 10px; height: 10px; vertical-align: -1px; color: var(--mut) }
+
+/* ---------- écran Torrents ---------- */
+#view-torrents { grid-template-rows: auto auto auto minmax(0,1fr); grid-template-areas: "form" "err" "warn" "lay"; padding: 14px 20px 16px }
+.trs-form { grid-area: form } #view-torrents .form-err { grid-area: err; margin-top: 8px } .trs-warn { grid-area: warn } .trs-lay { grid-area: lay; margin-top: 10px }
+.trs-form .nfield { cursor: pointer }
+.trs-form .nfield .cb { margin-right: 4px }
+.trs-tot { display: flex; gap: 12px; padding: 0 8px 0 10px; border-left: 1px solid var(--line); font: 12px var(--mono); color: var(--mut); white-space: nowrap }
+.trs-tot:empty { display: none }
+.trs-warn { margin-top: 8px; padding: 8px 12px; border-radius: 9px; font-size: 12px; color: var(--tx); white-space: pre-line;
+  background: color-mix(in srgb, var(--err) 14%, transparent); border: 1px solid color-mix(in srgb, var(--err) 40%, transparent) }
+/* panneaux */
+.lp.tp { display: flex; flex-direction: column; overflow: hidden }
+.lp.tp-pad { display: block; overflow: auto; padding: 12px 14px 16px }
+.tp-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.tp-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 38px; padding: 5px 8px; border-bottom: 1px solid var(--line) }
+.tp-bar .btn.sm { padding: 4px 9px; font-size: 11.5px }
+/* barre sans rien à montrer (ni résumé, ni boutons, ni légende) : masquée */
+.tp-bar:not(:has(> :not(:empty))) { display: none }
+.tp-acts { display: contents }
+.tp-sum { margin-left: auto; padding: 0 4px; font-size: 11.5px; color: var(--dim); white-space: nowrap }
+.tp-bar > .tp-sum:first-child { margin-left: 0 }
+.tp-q { font-size: 12px; color: var(--tx); margin-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch }
+.tp-tbl { flex: 1; min-height: 0 }
+.tp-err { padding: 6px 12px; font-size: 12px; color: var(--err) }
+.tp-empty { display: grid; place-content: center; height: 100%; padding: 16px; text-align: center; color: var(--dim); font-size: 12px }
+/* états (liste, général) */
+.tbl-r .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; background: var(--dim) }
+.st-downloading .dot, .st-metadata .dot, .st-checking .dot { background: var(--accent); box-shadow: 0 0 6px var(--accent) }
+.st-files .dot { background: var(--accent) }
+.st-seeding .dot { background: color-mix(in srgb, var(--ok) 70%, var(--mut)) }
+.st-done .dot { background: var(--ok) }
+.st-error .dot { background: var(--err) }
+.st-error .stt, .tr-error .stt, .stt.st-error { color: var(--err) }
+.stt.st-downloading, .stt.st-metadata, .stt.st-checking, .stt.st-files { color: var(--accent) }
+.stt.st-done, .stt.st-seeding, .tr-working .stt { color: var(--ok) }
+.tbl-r.off { color: var(--dim) }
+/* Pairs perdus */
+.by-peer { color: var(--mut) } .by-us { color: var(--accent) }
+/* Général */
+.tg-head { display: flex; align-items: baseline; gap: 12px; min-width: 0 }
+.tg-head b { font: 600 14.5px var(--disp); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.tg-head .stt { flex: none; font: 600 11.5px var(--ui) }
+.tg-figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin-top: 10px }
+.tg-fig { padding: 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); min-width: 0 }
+.tg-fig span { display: block; font-size: 11px; color: var(--mut) }
+.tg-fig b { display: block; margin-top: 3px; font: 600 16px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tg-fig small { display: block; font: 400 11px var(--mono); color: var(--dim) }
+.tg-bar { height: 5px; margin-top: 12px; border-radius: 5px; background: color-mix(in srgb, var(--tx) 7%, transparent); overflow: hidden }
+.tg-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .9s linear }
+.tg-gw { position: relative; margin-top: 10px }
+.tg-graph { display: block; width: 100%; height: 130px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line) }
+.tg-leg { position: absolute; top: 7px; right: 10px; display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--mut) }
+.tg-leg i { width: 10px; height: 2px; border-radius: 2px; margin-left: 6px } .tg-leg i.d { background: var(--accent) } .tg-leg i.u { background: var(--ok) }
+.tg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+.tg-grid div { display: flex; justify-content: space-between; gap: 14px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; min-width: 0 }
+.tg-grid span { color: var(--mut); flex: none }
+.tg-grid b { font: 500 12px var(--mono); text-align: right; min-width: 0; overflow-wrap: anywhere }
+.tg-grid .copyable { user-select: text }
+.tg-grid .err { color: var(--err); font-family: var(--ui) }
+.tg-grid b small { color: var(--dim); font-size: 11px }
+.tg-sec { margin: 14px 2px 0; font: 600 11px var(--ui); letter-spacing: .04em; text-transform: uppercase; color: var(--dim) }
+.tbl-acts .ib:disabled { opacity: .3; cursor: default; background: none }
+
 /* thème clair (personnalisé avec un fond clair) */
 .light .tabs button.on, .light .caps button:hover, .light .btn:hover, .light .ib:hover { background: rgba(0,0,0,.07) }
+.light .lz-ghost, .light .lz-menu { box-shadow: 0 10px 28px -14px rgba(0,0,0,.3) }
 .light .row:hover { background: rgba(0,0,0,.04) }
 .light .cp-bar { background: rgba(0,0,0,.08) }
 .light .endcard .card, .light .vz-tip { background: rgba(255,255,255,.8) }
@@ -420,14 +609,14 @@ html.asleep .chip i, html.asleep .row .st, html.asleep .cp-row > i { animation: 
      niveau 3 : panneau Détails, au-dessus des panneaux et du formulaire → teinte forte + flou + ombre
    Panneaux translucides désactivés : tout est opaque. */
 html.glass { --elev-1: 14%; --elev-2: 68%; --elev-3: 88%; --elev-blur-2: 14px; --elev-blur-3: 24px }
-html.glass.glass-panels .side > section { background: color-mix(in srgb, var(--bg) var(--elev-1), transparent); backdrop-filter: none }
+html.glass.glass-panels .side > section, html.glass.glass-panels .lz { background: color-mix(in srgb, var(--bg) var(--elev-1), transparent); backdrop-filter: none }
 html.glass.glass-panels .endcard .card, html.glass.glass-panels .toast {
   background: color-mix(in srgb, var(--bg) var(--elev-2), transparent); backdrop-filter: blur(var(--elev-blur-2)) saturate(1.1) }
 html.glass.glass-panels .drawer {
   background: color-mix(in srgb, var(--bg) var(--elev-3), transparent); backdrop-filter: blur(var(--elev-blur-3)) saturate(1.1);
   box-shadow: -1px 0 0 color-mix(in srgb, var(--tx) 10%, transparent), -30px 0 60px -24px rgba(0,0,0,.8) }
 html.light.glass.glass-panels .drawer { box-shadow: -1px 0 0 rgba(0,0,0,.08), -30px 0 60px -24px rgba(0,0,0,.25) }
-html.glass:not(.glass-panels) .side > section, html.glass:not(.glass-panels) .drawer,
+html.glass:not(.glass-panels) .side > section, html.glass:not(.glass-panels) .lz, html.glass:not(.glass-panels) .drawer,
 html.glass:not(.glass-panels) .list, html.glass:not(.glass-panels) .stage,
 html.glass:not(.glass-panels) .endcard .card, html.glass:not(.glass-panels) .toast { background: var(--bg); backdrop-filter: none }
 html.glass:not(.glass-panels) .list { border-radius: 12px }

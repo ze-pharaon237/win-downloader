@@ -3,7 +3,7 @@
 HTML, CSS et JavaScript en modules ES natifs, **sans étape de build** : Wails embarque le dossier tel quel (`//go:embed all:frontend`).
 
 ```
-index.html              barre de titre (fenêtre sans cadre) + deux écrans
+index.html              barre de titre (fenêtre sans cadre) + un écran par onglet
 src/main.js             démarrage : passerelle, thème, écrans, événements
 src/core/bridge.js      Wails (window.go / window.runtime) ou backend simulé
 src/core/mock.js        backend simulé, même format d'instantanés que le moteur Go
@@ -14,7 +14,11 @@ src/core/toast.js       notifications dans l'appli
 src/core/tooltip.js     infobulles aux couleurs du thème (remplacent les natives)
 src/core/stepper.js     champs numériques avec boutons − / +
 src/core/fileicon.js    icônes de fichier : catégorie (SVG), puis icône et miniature Windows
+src/core/layout.js      mise en page à zones : panneaux à onglets déplaçables (colonnes, centre, bas)
+src/core/table.js       tableaux triables à défilement virtuel (pairs, fichiers…)
+src/core/mock-torrents.js  module torrent simulé (torrents de démonstration, centaines de pairs)
 src/views/downloads.js  formulaire, scène, colonne de droite (connexions + journal), liste, détails
+src/views/torrents.js   onglet Torrents : formulaire, panneaux dans la mise en page à zones
 src/views/settings.js   réglages, en onglets
 src/themes/             un fichier par thème + registre index.js (voir themes.md)
 src/visualizers/        un fichier par visualiseur + registre index.js (voir visualiseurs.md)
@@ -41,6 +45,36 @@ src/styles/app.css
 - **Panneau des connexions** : une ligne par connexion, avec sa couleur, une barre relative à la plus rapide, son débit, ou « reprise dans N s » en rouge. En tête : connexions, parties, partages, reprises. Mis à jour 5 fois par seconde : quelques dizaines d'éléments DOM, coût négligeable.
 - **Journal** : les événements du téléchargement sélectionné (connexions, coupures, partages, prises de partie, reprises, passages sur le disque…), au niveau réglé. Heure, numéro de connexion dans sa couleur, message ; avertissements dans la couleur d'accent, erreurs en rouge. Les nouvelles lignes arrivent par lots (`downloader:log`) ; le panneau ne défile tout seul que si on est déjà en bas. Bouton pour copier le journal. Il reste consultable une fois le téléchargement terminé.
 - **Liste** : bande de progression colorée par connexion, débit ou état, %, puis quatre boutons : pause / continuer (ou **ouvrir le fichier** s'il est terminé), dossier, **détails**, **supprimer**. Supprimer remplace la ligne par une confirmation : « Retirer de la liste » (aucun fichier touché), « Retirer et supprimer le fichier » (ou « le fichier partiel » s'il n'est pas terminé), « Annuler ». Un fichier disparu du disque (vérification régulière) est signalé par une icône d'avertissement et un nom barré ; la ligne reste. Ouvrir un fichier ou son dossier disparu affiche un avertissement au lieu d'ouvrir un dossier quelconque. L'option de suppression du fichier n'apparaît que si le fichier existe encore (vérifié au clic, `FileExists`) ; jamais pour un téléchargement « déjà présent », dont le chemin désigne le fichier d'origine.
+
+## Écran Torrents
+
+- **Formulaire** : lien magnet, empreinte ou chemin d'un `.torrent` (bouton « Fichier .torrent… »), case « en pause », puis Ajouter. Le torrent ajouté est sélectionné. À droite, la réception et l'envoi de tous les torrents.
+- **Panneaux** (mise en page à zones ci-dessous) : **Liste**, **Général**, **Pairs**, **Pairs perdus**, **Fichiers**, **Trackers**. Liste et Général au centre, les autres en bas par défaut.
+- **Liste** : nom, taille, progression, état (rang dans la file), débits, pairs (dont seeds), ratio, restant, date d'ajout ; d'autres colonnes à afficher par le clic droit sur l'en-tête (reçu, reste, taille totale, envoyé, gâché, moyennes, meilleure réception, durées de téléchargement et de seed, fichiers, pièces, file, privé, empreinte, dossier, fin, dernière activité). Clic ou flèches : sélection. Boutons sur chaque ligne : Pause / Reprendre (Relancer le seed, Réessayer), Vérifier les fichiers, Ouvrir le dossier, Supprimer (la ligne devient la question : retirer de la liste, ou retirer et supprimer les fichiers ; touche Suppr, Échap annule), et « ⋯ » : copier le lien magnet ou l'empreinte, choisir les fichiers, détails (un clic suffit, même sur une ligne non sélectionnée ; un second clic sur « ⋯ » ferme le menu).
+- **Dates** : relatives (« il y a 12 s », « il y a 5 min », « il y a 3 h », « hier, 14:32 »), la date au-delà ; la date complète au survol. Réaffichées toutes les 30 s.
+- **Général** : chiffres du torrent sélectionné (réception, envoi, moyenne, pairs connectés, réserve, progression, restant), barre, graphe des 5 dernières minutes (réception en aire, envoi en ligne ; l'historique est gardé par l'interface, un point par seconde, et repart de zéro au rechargement), puis deux blocs. **Transfert** : reçu, envoyé, ratio, gâché (part du reçu), réception et envoi moyens, meilleure réception (moyenne sur 3 s), reste à recevoir, durée du téléchargement, temps en seed, dernière activité ; cumulés sur toutes les sessions. **Torrent** : empreinte, dossier, tailles, fichiers, pièces, privé, dates, place dans la file, erreur.
+- **Vérifier les fichiers** : le torrent est chargé sans échange avec les pairs (état « Vérification ») même en pause ou fini, chaque pièce est relue sur le disque, puis il reprend son état ; une pièce manquante ou abîmée est retéléchargée.
+- **Pairs** : adresse, client, origine (entrant, tracker, DHT, PEX, hole punching), réseau (uTP / TCP, cadenas si chiffré), débits, reçu, envoyé, part possédée, durée. Relu chaque seconde.
+- **Pairs perdus** : les dernières connexions fermées (500 au plus, la plus récente en haut) : adresse, client, origine, réseau, reçu, envoyé, durée, heure de fermeture, qui a coupé (« le pair » : fin de connexion, délai, réinitialisation ; « nous » : pair en double, muet, en trop ou refusé), raison donnée par le moteur. Grisées : celles qui n'ont rien apporté. Les coupures dues à une pause ne sont pas gardées ; la liste vaut pour la session. Relu toutes les 2 s.
+- **Fichiers** : cases à cocher, chemin sans le dossier du torrent (« mame/folder1/file2 » s'affiche « folder1/file2 » ; retiré seulement s'il est commun à tous les fichiers ; chemin complet au survol), taille, progression. Les cases changent sur place ; « Appliquer » (ou « Annuler ») envoie le choix. Un torrent qui attend le choix des fichiers (Réglages → Torrents) affiche « Démarrer », et le panneau Fichiers passe devant quand on le sélectionne. Relu toutes les 2 s, sans toucher aux cases modifiées.
+- **Trackers** : adresse, statut, seeds, leechers, pairs reçus, dernière et prochaine annonce, message d'erreur. Relu toutes les 2 s.
+- Pairs, pairs perdus, fichiers et trackers ne sont relus que pour le torrent sélectionné et **seulement si leur panneau est visible** (onglet actif de sa zone, onglet Torrents affiché, fenêtre réveillée).
+- **Tableaux** (`core/table.js`) : clic sur l'en-tête d'une colonne = tri croissant, puis décroissant (flèche dans l'en-tête). Glisser un en-tête change la place de la colonne (un trait montre où elle ira ; Échap annule). Glisser le bord droit d'une colonne change sa largeur (double-clic sur le bord : largeur par défaut). Clic droit sur l'en-tête : menu des colonnes à afficher ou masquer (certaines sont masquées par défaut ; le nom, l'adresse, le fichier, le tracker et les boutons restent toujours), « Colonnes par défaut », « Ordre par défaut », « Largeurs par défaut ». Si la fenêtre est trop basse, le menu range les colonnes sur plusieurs colonnes et défile en largeur (molette comprise). Colonnes, ordre et largeurs sont mémorisés (`ui.tables`) ; le tri ne l'est pas. Seules les lignes visibles sont dans le DOM : des milliers de pairs ou de fichiers restent fluides. Les lignes à l'écran sont réutilisées et seules les cellules qui changent sont réécrites : la bulle d'aide d'un bouton ne clignote pas pendant les relevés. Un tableau plus large que sa zone défile en largeur ; l'en-tête reste en haut.
+- Notification **Torrent terminé** (réglage de l'événement « Terminé ») ; un clic ouvre l'onglet Torrents sur le torrent.
+- **Backend simulé** (`make ui`) : 7 torrents de démonstration au premier lancement (téléchargements, file, pause, seed, terminé, magnet qui attend le choix des fichiers), jusqu'à 320 pairs qui vont et viennent (et autant de pairs perdus). Vider le localStorage les recrée. Un magnet contenant « lent » télécharge à 1 Mo/s ; une source contenant « erreur » échoue.
+
+## Mise en page à zones (`core/layout.js`)
+
+Utilisée par l'onglet Torrents, réutilisable par tout onglet à panneaux. Zones à onglets : **colonne de gauche**, **centre**, **colonne de droite** et **bas**. Chaque colonne se divise en deux zones (haut et bas) ; si l'une est vide, l'autre prend toute la colonne. Une colonne s'arrête au-dessus de la zone du bas (par défaut) ou descend jusqu'en bas : petit bouton discret dans l'angle bas de la colonne (visible seulement s'il y a une zone du bas), ou clic droit sur un de ses onglets. Une colonne qui descend réduit d'autant la largeur de la zone du bas.
+
+- **Déplacer un panneau** : faire glisser son onglet sur les onglets d'une autre zone (un repère montre la place) ou n'importe où dans la zone ; dans la même zone, ça change l'ordre. Échap annule. Pendant le glisser, les zones vides réapparaissent en pointillés (« Déposer ici »).
+- **Clic droit** sur un onglet (ou touche Menu) : déplacer à gauche (haut ou bas), au centre, à droite (haut ou bas), en bas ; colonne jusqu'en bas (case à cocher, pour un onglet d'une colonne) ; **disposition par défaut**.
+- Une zone vide disparaît, les autres prennent sa place. Tous les panneaux peuvent finir dans une seule zone.
+- **Poignées** entre zones : glisser pour redimensionner, double-clic pour la taille par défaut, flèches du clavier quand elles ont le focus. Les tailles sont des parts de la place disponible, pas des pixels : elles suivent la taille de la fenêtre. Le centre garde au moins 15 % de la largeur.
+- Flèches gauche / droite entre les onglets d'une zone.
+- La disposition est enregistrée dans `ui.layouts.<onglet>` (voir configuration.md), 0,4 s après le dernier changement. Une disposition de l'ancienne version (gauche, droite, bas) est reprise : son ancienne zone de gauche devient le centre. Au chargement, un panneau inconnu est ignoré et un panneau absent (nouveau dans cette version) retourne dans sa zone par défaut : ajouter un panneau ne casse pas une disposition enregistrée.
+- Chaque panneau est créé une fois (`create(body)`) et garde son élément d'une zone à l'autre (défilement, saisie). Il est prévenu par `show()` / `hide()` quand il devient visible ou non (onglet actif de sa zone, onglet de l'appli affiché, fenêtre réveillée) : il ne met à jour que ce qu'on voit.
+- Chaque panneau défile dans son propre bloc ; la page, elle, ne défile jamais.
 
 ## Appels au backend
 

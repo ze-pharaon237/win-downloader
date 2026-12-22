@@ -4,13 +4,17 @@
 import { createMock } from './mock.js';
 
 function wailsApi() {
-  const go = window.go, rt = window.runtime, D = go.downloader.Service;
+  const go = window.go, rt = window.runtime, D = go.downloader?.Service;
   return {
     mock: false,
     info: () => go.desktop.App.Info(),
     pickFolder: (title, current) => go.desktop.App.PickFolder(title, current || ''),
     pickFile: (title, current, ext) => go.desktop.App.PickFile(title, current || '', ext),
+    pickOpenFile: (title, ext) => go.desktop.App.PickOpenFile(title, ext),
     cleanupNotifications: () => go.desktop.App.CleanupNotifications(),
+    // ouverture des .torrent et liens magnet: (Réglages → Torrents) : qui les ouvre, et la page Windows
+    assocStatus: () => go.desktop.App.AssocStatus(),
+    openDefaultApps: () => go.desktop.App.OpenDefaultApps(),
     copy: text => rt.ClipboardSetText(text),
     openURL: url => rt.BrowserOpenURL(url),
     settings: {
@@ -34,6 +38,28 @@ function wailsApi() {
       open: id => D.Open(id),
       resolve: (id, action) => D.Resolve(id, action),
       fileExists: id => D.FileExists(id),
+    },
+    // Module torrent (onglet Torrents) ; ensuite, événement torrent:list.
+    torrents: {
+      list: () => go.torrent.Service.List(),
+      // source : magnet, empreinte ou chemin d'un .torrent ; renvoie l'empreinte
+      add: (source, paused = false) => go.torrent.Service.Add({ source, paused }),
+      pause: id => go.torrent.Service.Pause(id),
+      resume: id => go.torrent.Service.Resume(id),
+      remove: (id, deleteFiles = false) => go.torrent.Service.Remove(id, deleteFiles),
+      files: id => go.torrent.Service.Files(id),
+      // relus par l'interface pour le torrent sélectionné, seulement quand leur panneau est visible
+      peers: id => go.torrent.Service.Peers(id),
+      trackers: id => go.torrent.Service.Trackers(id),
+      lost: id => go.torrent.Service.Lost(id), // { total, peers } : dernières connexions fermées
+      setFiles: (id, wanted) => go.torrent.Service.SetFiles(id, wanted),
+      recheck: id => go.torrent.Service.Recheck(id), // revérifie les fichiers (état checking)
+      reveal: id => go.torrent.Service.Reveal(id),   // explorateur sur le fichier ou le dossier du torrent
+      // listes de trackers lues sur les pages des réglages (ensuite : événement torrent:trackerlists)
+      trackerLists: () => go.torrent.Service.TrackerLists(),
+      refreshTrackerLists: () => go.torrent.Service.RefreshTrackerLists(),
+      // torrents ouverts par Windows pas encore montrés (au démarrage, puis à chaque torrent:opened)
+      takeOpened: () => go.torrent.Service.TakeOpened(),
     },
     // Icônes Windows (data URL PNG, ou '' : l'interface garde ses icônes par catégorie).
     icons: {
@@ -62,7 +88,7 @@ function wailsApi() {
 // Les scripts Wails sont injectés avant le nôtre, mais on laisse une courte marge.
 export async function connect() {
   for (let i = 0; i < 20; i++) {
-    if (window.go && window.go.downloader && window.runtime) return wailsApi();
+    if (window.go?.desktop && window.runtime) return wailsApi();
     await new Promise(r => setTimeout(r, 25));
   }
   return createMock();

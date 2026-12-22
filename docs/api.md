@@ -40,6 +40,17 @@ Erreurs au format RFC 9457 (`application/problem+json`) : `{"title":"…","statu
 | POST | `/api/downloads/resume-all` | `{"count":n}` ; remet dans la file tout ce qui est en pause (pas les échecs ni les fichiers déjà présents) |
 | POST | `/api/downloads/{id}/resume` | Corps facultatif `{"url":"nouveau lien"}` → `202` ; reprise vérifiée |
 | DELETE | `/api/downloads/{id}?deleteFile=true` | `204` ; sans `deleteFile`, les fichiers restent |
+| GET | `/api/torrents` | Liste des torrents, dans l'ordre de la file (même format que l'événement `torrent:list`) |
+| POST | `/api/torrents` | `{"source":"magnet:?…"}` (magnet, empreinte ou chemin d'un `.torrent`), ou `{"torrent":"<base64>"}` ; `"paused":true` facultatif → `202 {"id":"<empreinte>"}`. `409` déjà dans la liste, `503` moteur torrent indisponible (port d'écoute pris, appli déjà ouverte) |
+| POST | `/api/torrents/{id}/pause`, `/resume` | `202` ; `resume` relance aussi le seed d'un torrent fini, ou réessaie un torrent en erreur |
+| POST | `/api/torrents/{id}/recheck` | `202` ; revérifie les fichiers (état `checking`, sans échange), puis le torrent reprend son état ; `409` avant les métadonnées |
+| DELETE | `/api/torrents/{id}?deleteFiles=true` | `204` ; sans `deleteFiles`, les fichiers restent |
+| GET | `/api/torrents/{id}/files` | Fichiers (chemin, taille, octets vérifiés, choisi) ; vide avant les métadonnées |
+| PUT | `/api/torrents/{id}/files` | `{"wanted":[true,false,…]}` → `202` ; vaut confirmation pour un torrent qui attend le choix des fichiers |
+| GET | `/api/torrents/{id}/peers` | Pairs connectés : adresse, client, origine, uTP, chiffré, débits, reçu, envoyé, part possédée, durée |
+| GET | `/api/torrents/{id}/lost` | Pairs perdus : les 500 dernières connexions fermées (adresse, client, origine, reçu, envoyé, durée, heure, raison, coupée par le pair ou par nous) et leur total |
+| GET | `/api/torrents/{id}/trackers` | Trackers : statut, seeds, leechers, pairs reçus, dernière et prochaine annonce, erreur |
+| GET | `/api/torrents/trackerlists`, POST `…/refresh` | Listes de trackers lues sur les pages des réglages |
 | GET | `/api/settings` | Tous les réglages (jeton compris) |
 | PUT | `/api/settings` | Remplace les réglages : validés, appliqués à chaud ; `400` si refusés (ex. port occupé) |
 | GET | `/dev/testfile` | Fichier virtuel de test, public, hors doc ; seulement avec `onglet_dev = true` (voir [moteur.md](moteur.md)) |
@@ -68,6 +79,8 @@ data: {"entries":{"a1b2c3d4e5f6":[{"t":"…","l":"warn","c":3,"m":"coupure : …
 event: notify
 data: {"kind":"done","id":"a1b2c3d4e5f6","title":"Téléchargement terminé","body":"fichier.iso"}
 ```
+
+Pour un torrent, `notify` porte aussi `"tab":"torrents"` et `id` est l'empreinte (`done` seulement pour l'instant).
 
 `notify` est publié pour chaque événement notifiable (`done`, `error`, `linkDead`, `exists`, `missing`, `doubtful`, `queueDone`, `apiError`), quels que soient les réglages de notification : un client de l'API décide lui-même quoi en faire.
 

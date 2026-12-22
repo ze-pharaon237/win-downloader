@@ -193,18 +193,37 @@ Section "Uninstall"
 
   ; Données de l'appli : seulement si on le confirme (jamais en désinstallation silencieuse)
   ${IfNot} ${Silent}
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Supprimer aussi les données de ${APP} ?$\n$\nRéglages, liste des téléchargements, journaux, profil de l'interface.$\nLes fichiers téléchargés ne sont jamais supprimés." IDNO keep
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Supprimer aussi les données de ${APP} ?$\n$\nRéglages, listes des téléchargements et des torrents, journaux, profil de l'interface.$\nLes fichiers téléchargés ne sont jamais supprimés." IDNO keep
     Delete "$INSTDIR\config.ini"
     Delete "$INSTDIR\settings.json"
     Delete "$INSTDIR\downloads.json"
     RMDir /r "$INSTDIR\logs"
     RMDir /r "$INSTDIR\cache"
     RMDir /r "$INSTDIR\EBWebView"
+    RMDir /r "$INSTDIR\torrents" ; liste des torrents et pièces vérifiées (pas les fichiers téléchargés)
     keep:
   ${EndIf}
   RMDir "$INSTDIR" ; seulement s'il est vide
 
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${ID}" ; lancement avec Windows
+  ; Ouverture des .torrent et des liens magnet: (Réglages → Torrents) : nos clés, et les clés partagées
+  ; seulement si elles portent notre marque
+  DeleteRegKey HKCU "Software\Classes\NgBlaysDownloader.torrent"
+  DeleteRegKey HKCU "Software\Classes\NgBlaysDownloader.magnet"
+  DeleteRegValue HKCU "Software\Classes\.torrent\OpenWithProgids" "NgBlaysDownloader.torrent"
+  ReadRegStr $0 HKCU "Software\Classes\.torrent" ""
+  ${If} $0 == "NgBlaysDownloader.torrent"
+    DeleteRegValue HKCU "Software\Classes\.torrent" ""
+  ${EndIf}
+  DeleteRegValue HKCU "Software\Classes\.torrent" "NgBlaysOwner"
+  ReadRegStr $0 HKCU "Software\Classes\magnet" "NgBlaysOwner"
+  ${If} $0 == "${ID}"
+    DeleteRegKey HKCU "Software\Classes\magnet"
+  ${EndIf}
+  DeleteRegValue HKCU "Software\RegisteredApplications" "NgBlays Downloader"
+  DeleteRegKey HKCU "Software\NgBlays\Downloader"
+  DeleteRegKey /ifempty HKCU "Software\NgBlays"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "${REG_KEY}"
 SectionEnd

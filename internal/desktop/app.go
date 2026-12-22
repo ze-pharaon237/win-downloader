@@ -22,6 +22,7 @@ import (
 
 	"ngblays-downloader/internal/api"
 	"ngblays-downloader/internal/core"
+	"ngblays-downloader/internal/platform/assoc"
 	"ngblays-downloader/internal/platform/autostart"
 	"ngblays-downloader/internal/platform/backdrop"
 	"ngblays-downloader/internal/platform/mainwin"
@@ -47,6 +48,7 @@ type App struct {
 	forced     func() []string
 	unsub      func()
 	onShutdown func()
+	onOpen     func(args []string, dir string)
 
 	notifMu   sync.Mutex
 	notifInit bool
@@ -81,6 +83,7 @@ type Info struct {
 	ConfigPath   string     `json:"configPath"`
 	AppDir       string     `json:"appDir" doc:"Dossier de l'exe : réglages, liste, journaux, profil WebView2"`
 	DevTab       bool       `json:"devTab" doc:"config.ini : onglet_dev"`
+	Modules      []string   `json:"modules" doc:"Modules démarrés (downloader, torrents…) : l'interface ne crée que leurs onglets"`
 	Forced       []string   `json:"forced" doc:"Réglages imposés par config.ini ([forcer])"`
 	API          api.Status `json:"api"`
 	Backdrop     bool       `json:"backdrop" doc:"Windows sait appliquer les matériaux (flou, Mica) : Windows 11 22H2 ou plus récent"`
@@ -105,12 +108,15 @@ type Config struct {
 	Activity   func() Activity        // téléchargements en cours : info-bulle de l'icône
 	ResumeAll  func()                 // menu de l'icône
 	OnShutdown func()                 // arrêt des modules, à la fermeture de la fenêtre
+	// OnOpen : l'exe relancé avec des arguments (fichier .torrent, lien magnet: ouverts par Windows)
+	// alors que l'appli tourne déjà : arguments de la deuxième instance et son dossier de travail.
+	OnOpen func(args []string, dir string)
 }
 
 func New(bus *core.Bus, c Config) *App {
 	c.Info.Backdrop, c.Info.Tray = backdrop.Supported(), tray.Supported
 	a := &App{bus: bus, name: c.Name, info: c.Info, apiStatus: c.APIStatus, forced: c.Forced,
-		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown, activity: c.Activity,
+		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown, onOpen: c.OnOpen, activity: c.Activity,
 		winSig: make(chan struct{}, 1), done: make(chan struct{})}
 	if tray.Supported {
 		a.tray = tray.New(c.Name, tray.Actions{
@@ -341,7 +347,12 @@ func (a *App) shutdown(context.Context) {
 	core.Log.Flush()
 }
 
-func (a *App) focus(options.SecondInstanceData) {
+// focus remet la fenêtre au premier plan ; relancé par Windows avec un .torrent ou un lien magnet:,
+// l'exe passe ses arguments à la première instance (Wails), qui les ajoute (OnOpen).
+func (a *App) focus(d options.SecondInstanceData) {
+	if len(d.Args) > 0 && a.onOpen != nil {
+		go a.onOpen(d.Args, d.WorkingDirectory)
+	}
 	if a.ctx != nil {
 		runtime.WindowShow(a.ctx) // fenêtre cachée dans la zone de notification
 		runtime.WindowUnminimise(a.ctx)
@@ -356,6 +367,12 @@ func (a *App) Info() Info {
 	return i
 }
 
+// AssocStatus : qui ouvre les fichiers .torrent et les liens magnet: (Réglages → Torrents).
+func (a *App) AssocStatus() assoc.Status { return assoc.Get() }
+
+// OpenDefaultApps ouvre Paramètres → Applications par défaut sur la page de l'appli.
+func (a *App) OpenDefaultApps() error { return assoc.OpenDefaultApps() }
+
 // OpenAppDir ouvre le dossier de l'appli (réglages, journaux…) dans l'Explorateur.
 func (a *App) OpenAppDir() error { return shell.OpenDir(a.info.AppDir) }
 
@@ -369,6 +386,12 @@ func (a *App) PickFolder(title, current string) (string, error) {
 func (a *App) PickFile(title, current, ext string) (string, error) {
 	return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: title, DefaultDirectory: existingDir(filepath.Dir(current)),
 		DefaultFilename: filepath.Base(current), Filters: []runtime.FileFilter{{DisplayName: "*." + ext, Pattern: "*." + ext}}})
+}
+
+// PickOpenFile ouvre la boîte « Ouvrir » sur un fichier existant (ext : "torrent"…). "" si annulé.
+func (a *App) PickOpenFile(title, ext string) (string, error) {
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title,
+		Filters: []runtime.FileFilter{{DisplayName: "*." + ext, Pattern: "*." + ext}}})
 }
 
 // existingDir : Wails refuse un dossier initial inexistant.
@@ -402,7 +425,7 @@ func (a *App) SendSystem(n core.Note) error {
 	rand.Read(id)
 	// Même format d'arguments que Wails : le clic arrive dans onNotificationClick.
 	payload, err := json.Marshal(map[string]any{"action": "DEFAULT_ACTION", "payload": runtime.NotificationOptions{
-		ID: hex.EncodeToString(id), Title: n.Title, Body: n.Body, Data: map[string]any{"id": n.ID}}})
+		ID: hex.EncodeToString(id), Title: n.Title, Body: n.Body, Data: map[string]any{"id": n.ID, "tab": n.Tab}}})
 	if err != nil {
 		return err
 	}
@@ -416,8 +439,9 @@ func (a *App) onNotificationClick(r runtime.NotificationResult) {
 	}
 	a.focus(options.SecondInstanceData{})
 	id, _ := r.Response.UserInfo["id"].(string)
+	tab, _ := r.Response.UserInfo["tab"].(string)
 	// la fenêtre revient à l'instant : la page peut dormir encore, le message attendra son réveil
-	a.toPage(core.Event{Name: EventNotifyClick, Data: map[string]string{"id": id}})
+	a.toPage(core.Event{Name: EventNotifyClick, Data: map[string]string{"id": id, "tab": tab}})
 }
 
 // CleanupNotifications retire l'enregistrement Windows des notifications (registre HKCU, icône

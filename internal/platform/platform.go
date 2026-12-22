@@ -10,6 +10,7 @@
 //	backdrop   matériau de la fenêtre (Mica, acrylique) par DWM
 //	dialog     boîte de dialogue d'erreur fatale
 //	keepawake  demande d'alimentation (empêcher la mise en veille)
+//	proc       mesures du processus (temps CPU)
 //	mainwin    fenêtre principale : handle, réduite ou cachée (veille de l'interface)
 //	shell      ouvrir un fichier, un dossier, afficher un fichier dans l'Explorateur
 //	shellicon  icônes et miniatures de fichiers fournies par le shell
