@@ -4,13 +4,14 @@ package tray
 //
 // Une goroutine fixée à son propre thread porte une fenêtre invisible qui reçoit les clics sur
 // l'icône (Shell_NotifyIconW, NOTIFYICON_VERSION_4) et fait tourner sa boucle de messages.
-// Clic gauche : ouvrir la fenêtre. Clic droit : menu (ouvrir, tout mettre en pause, tout reprendre,
-// quitter). L'icône est celle de l'exe (build/windows/icon.ico) ; elle revient toute seule si
+// Clic gauche : ouvrir la fenêtre. Clic droit : menu (ouvrir, nouvelle version s'il y en a une, tout
+// mettre en pause, tout reprendre, quitter). L'icône est celle de l'exe (build/windows/icon.ico) ; elle revient toute seule si
 // l'Explorateur redémarre (message « TaskbarCreated »).
 
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -83,6 +84,7 @@ const (
 	cmdPauseAll   = 2
 	cmdResumeAll  = 3
 	cmdQuit       = 4
+	cmdUpdate     = 5
 	maxTipRunes   = 127
 	trayClassName = "ngblays-downloader-tray"
 )
@@ -149,7 +151,8 @@ var theTray *Tray
 // New prépare l'icône (name : nom de l'appli, info-bulle par défaut) ; Start l'affiche.
 func New(name string, act Actions) *Tray {
 	return &Tray{name: name, act: act, tip: name,
-		texts: Texts{Open: "Ouvrir", PauseAll: "Tout mettre en pause", ResumeAll: "Tout reprendre", Quit: "Quitter"}}
+		texts: Texts{Open: "Ouvrir", PauseAll: "Tout mettre en pause", ResumeAll: "Tout reprendre", Quit: "Quitter",
+			UpdateNew: "Nouvelle version {v}…", UpdateReady: "Installer la version {v}"}}
 }
 
 // Start crée la fenêtre invisible et sa boucle de messages, sur un thread dédié.
@@ -253,6 +256,17 @@ func (t *Tray) menu(x, y int32) {
 		pAppendMenu.Call(hm, mfString, id, uintptr(unsafe.Pointer(p)))
 	}
 	add(cmdOpen, tx.Open)
+	upd, ready := "", false
+	if t.act.Update != nil {
+		upd, ready = t.act.Update()
+	}
+	if upd != "" {
+		label := tx.UpdateNew
+		if ready {
+			label = tx.UpdateReady
+		}
+		add(cmdUpdate, strings.ReplaceAll(label, "{v}", upd))
+	}
 	pAppendMenu.Call(hm, mfSeparator, 0, 0)
 	add(cmdPauseAll, tx.PauseAll)
 	add(cmdResumeAll, tx.ResumeAll)
@@ -278,6 +292,11 @@ func (t *Tray) menu(x, y int32) {
 		f = t.act.ResumeAll
 	case cmdQuit:
 		f = t.act.Quit
+	case cmdUpdate:
+		f = t.act.ShowUpdate
+		if ready {
+			f = t.act.InstallUpdate
+		}
 	}
 	if f != nil {
 		go f()
@@ -356,6 +375,12 @@ func (t *Tray) SetTexts(x Texts) {
 	}
 	if x.Quit != "" {
 		t.texts.Quit = x.Quit
+	}
+	if x.UpdateNew != "" {
+		t.texts.UpdateNew = x.UpdateNew
+	}
+	if x.UpdateReady != "" {
+		t.texts.UpdateReady = x.UpdateReady
 	}
 }
 

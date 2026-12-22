@@ -9,11 +9,11 @@ import { toast } from '../core/toast.js';
 import { catIcon, iconKey, iconUrl, thumbUrl, forget } from '../core/fileicon.js';
 
 const label = st => { const k = 'state.' + st, v = t(k); return v === k ? st : v; };
-// Liens http(s) d'un texte collé : un par ligne, ou séparés par des espaces, virgules, points-virgules.
-// Doublons retirés, ordre conservé.
+// Liens http(s) et magnet d'un texte collé : un par ligne, ou séparés par des espaces (et, pour http(s),
+// virgules, points-virgules). Doublons retirés, ordre conservé. Les magnets vont au module torrent (backend).
 export function extractURLs(text) {
   const out = [];
-  for (const m of String(text || '').matchAll(/https?:\/\/[^\s"'<>,;]+/gi)) {
+  for (const m of String(text || '').matchAll(/https?:\/\/[^\s"'<>,;]+|magnet:\?[^\s"'<>]+/gi)) {
     const u = m[0].replace(/[).\]]+$/, '');
     if (!out.includes(u)) out.push(u);
   }
@@ -31,6 +31,9 @@ const ICON = {
   info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2V11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>',
   copy: '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
   close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+  // liens torrent : aimant (envoyer au module torrent / voir dans Torrents), flèche (télécharger le fichier)
+  magnet: '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3v6a1.5 1.5 0 0 0 3 0v-6h3v6a4.5 4.5 0 0 1-9 0z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3.5 5.5h3M9.5 5.5h3" stroke="currentColor" stroke-width="1.3"/></svg>',
+  down: '<svg viewBox="0 0 16 16"><path d="M8 2.5v8m0 0L4.8 7.3M8 10.5l3.2-3.2M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   // plafond de débit : compteur de vitesse ; l'aiguille passe à gauche quand le plafond est actif (CSS .on)
   gauge: '<svg viewBox="0 0 18 16"><path d="M2.2 12.6a7 7 0 1 1 13.6 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path class="tick" d="M4.4 6.1 5.3 6.9M9 3.4v1.2M13.6 6.1l-.9.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><g class="needle"><path d="M9 11.6 12.4 7.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></g><circle cx="9" cy="11.6" r="1.4" fill="currentColor"/></svg>',
 };
@@ -182,7 +185,7 @@ export function createDownloadsView(el, ctx) {
     e.preventDefault();
     if (!urlIn.value.trim()) return;
     const urls = extractURLs(urlIn.value);
-    // aucun lien http(s) reconnu : on envoie le texte tel quel, le backend explique ce qui ne va pas
+    // aucun lien http(s) ou magnet reconnu : on envoie le texte tel quel, le backend explique ce qui ne va pas
     start(urls.length ? urls : [urlIn.value.trim()]);
   });
   $('#testfile').addEventListener('click', () => {
@@ -330,6 +333,16 @@ export function createDownloadsView(el, ctx) {
         <div class="acts"><button class="btn pri" data-act="rename">${t('card.exists.rename')}</button><button class="btn" data-act="replace">${t('card.exists.replace')}</button>
           <button class="btn" data-act="reveal">${t('card.exists.show')}</button><button class="btn ghost" data-act="cancelExists">${t('common.cancel')}</button></div>
         <p class="hint">${t('card.exists.hint')}</p></div>`;
+    } else if (d.state === 'torrent') {
+      html = `<div class="card"><b>${t('card.torrent')}</b>
+        <p class="mono-path">${esc(d.url)}</p>
+        <div class="acts"><button class="btn pri" data-act="toTorrent">${t('card.torrent.send')}</button><button class="btn" data-act="dlNormal">${t('card.torrent.download')}</button>
+          <button class="btn ghost" data-act="cancelExists">${t('common.cancel')}</button></div>
+        <p class="hint">${t('card.torrent.hint')}</p></div>`;
+    } else if (d.state === 'sent') {
+      html = `<div class="card ok"><b>${t('card.sent')}</b>
+        <p>${t('card.sent.text')}</p>
+        <div class="acts">${d.torrentId && ctx.openTorrent ? `<button class="btn pri" data-act="goTorrent">${t('card.sent.go')}</button>` : ''}</div></div>`;
     } else if (d.state === 'queued') {
       const pos = list.filter(x => x.state === 'queued').findIndex(x => x.id === d.id) + 1;
       html = `<div class="card"><b>${t('card.queued', { pos })}</b>
@@ -354,6 +367,9 @@ export function createDownloadsView(el, ctx) {
     else if (act === 'delete') askDelete(d.id);
     else if (act === 'rename' || act === 'replace') run('resolve', d.id, act);
     else if (act === 'cancelExists') run('remove', d.id, false);
+    else if (act === 'toTorrent') run('resolve', d.id, 'torrent');
+    else if (act === 'dlNormal') run('resolve', d.id, 'download');
+    else if (act === 'goTorrent') ctx.openTorrent?.(d.torrentId);
     else if (act === 'resume') run('resume', d.id, '');
     else if (act === 'dismiss') { justDone.delete(d.id); renderCard(d); }
     else run(act, d.id);
@@ -403,7 +419,9 @@ export function createDownloadsView(el, ctx) {
         row.className = 'row';
         row.innerHTML = `<div class="rmain"><i class="st"></i><div class="mid"><div class="nm"><span class="fi"></span><i class="miss" hidden data-i18n-title="row.missing">${ICON.warn}</i><span class="nmt"></span><small></small></div><canvas class="strip"></canvas></div>
             <div class="r1"></div><div class="r2"></div>
-            <div class="acts"><button class="ib" data-act="toggle"></button><button class="ib" data-act="open" data-i18n-title="row.open" hidden>${ICON.open}</button>
+            <div class="acts"><button class="ib" data-act="toTorrent" data-i18n-title="card.torrent.send" hidden>${ICON.magnet}</button><button class="ib" data-act="dlNormal" data-i18n-title="card.torrent.download" hidden>${ICON.down}</button>
+              <button class="ib" data-act="goTorrent" data-i18n-title="card.sent.go" hidden>${ICON.magnet}</button>
+              <button class="ib" data-act="toggle"></button><button class="ib" data-act="open" data-i18n-title="row.open" hidden>${ICON.open}</button>
               <button class="ib" data-act="reveal" data-i18n-title="act.reveal">${ICON.folder}</button><button class="ib" data-act="details" data-i18n-title="row.details">${ICON.info}</button>
               <button class="ib del" data-act="ask" data-i18n-title="act.delete">${ICON.trash}</button></div></div>
           <div class="rconfirm"><span class="q"></span>
@@ -420,6 +438,9 @@ export function createDownloadsView(el, ctx) {
             case 'toggle': run(cur && (isActive(cur.state) || cur.state === 'queued') ? 'pause' : 'resume', d.id, ...(cur && isResumable(cur.state) ? [''] : [])); break;
             case 'reveal': run('reveal', d.id); break;
             case 'open': run('open', d.id); break;
+            case 'toTorrent': run('resolve', d.id, 'torrent'); break;
+            case 'dlNormal': run('resolve', d.id, 'download'); break;
+            case 'goTorrent': if (cur?.torrentId) ctx.openTorrent?.(cur.torrentId); break;
             case 'details': openDetails(d.id); break;
             case 'ask': askDelete(d.id); break;
             case 'no': confirming.delete(d.id); renderList(); break;
@@ -458,9 +479,15 @@ export function createDownloadsView(el, ctx) {
       setText(row.querySelector('.r1'), d.state === 'downloading' ? fmtRate(d.speed) : label(d.state));
       setText(row.querySelector('.r2'), d.size ? fmtPct(Math.floor((d.state === 'done' ? 1 : d.received / d.size) * 100)) : '');
       const t2 = row.querySelector('[data-act="toggle"]');
-      const mode = d.state === 'done' || d.state === 'exists' ? 'none' : isActive(d.state) || d.state === 'queued' ? 'pause' : 'play';
+      const mode = ['done', 'exists', 'torrent', 'sent'].includes(d.state) ? 'none' : isActive(d.state) || d.state === 'queued' ? 'pause' : 'play';
       const ob = row.querySelector('[data-act="open"]');
       if (ob.hidden !== (d.state !== 'done')) ob.hidden = d.state !== 'done';
+      // liens torrent : décision (état torrent), ou lien vers l'onglet Torrents (état sent) ; pas de fichier à montrer
+      const show = (sel, on) => { const b = row.querySelector(sel); if (b.hidden !== !on) b.hidden = !on; };
+      show('[data-act="toTorrent"]', d.state === 'torrent');
+      show('[data-act="dlNormal"]', d.state === 'torrent');
+      show('[data-act="goTorrent"]', d.state === 'sent' && !!d.torrentId && !!ctx.openTorrent);
+      show('[data-act="reveal"]', d.state !== 'torrent' && d.state !== 'sent');
       if (t2.dataset.mode !== mode) {
         t2.dataset.mode = mode;
         t2.hidden = mode === 'none';
@@ -608,8 +635,9 @@ export function createDownloadsView(el, ctx) {
     const acts = $('#drActs'), key = d.state + !!d.sha256;
     if (acts.dataset.key === key) return;
     acts.dataset.key = key;
+    const noFile = d.state === 'torrent' || d.state === 'sent';
     acts.innerHTML = (d.state === 'done' ? `<button class="btn pri sm" data-d="open">${t('act.open')}</button>` : '')
-      + `<button class="btn sm" data-d="reveal">${t('act.reveal')}</button><button class="btn sm" data-d="url">${t('dr.copyUrl')}</button>`
+      + (noFile ? '' : `<button class="btn sm" data-d="reveal">${t('act.reveal')}</button>`) + `<button class="btn sm" data-d="url">${t('dr.copyUrl')}</button>`
       + (d.sha256 ? `<button class="btn sm" data-d="sha">${t('dr.copySha')}</button>` : '');
   }
   $('#drClose').addEventListener('click', closeDetails);

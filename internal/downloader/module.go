@@ -60,6 +60,7 @@ type Config struct {
 	UserAgent     string // en-tête User-Agent de toutes les requêtes
 	LimitBps      int64  // plafond de débit global, toutes connexions confondues (octets/s, 0 = aucun)
 	ResumeOnStart bool   // au démarrage, relance ce que la fermeture a interrompu
+	TorrentLinks  string // fichier .torrent : TorrentLinksAsk (ou vide), TorrentLinksSend, TorrentLinksDownload (torrent.go)
 
 	JournalOn    bool
 	JournalLevel string // error, warn, info, debug
@@ -108,6 +109,8 @@ type Module struct {
 	checkCh chan struct{}
 
 	lim limiter // plafond de débit global (Config.LimitBps)
+
+	toTorrent TorrentFunc // module torrent (SetTorrent) ; nil : pas de module torrent
 }
 
 func New(cfg func() Config) *Module {
@@ -511,7 +514,7 @@ func checkURL(raw string) (string, error) {
 }
 
 type StartRequest struct {
-	URL         string `json:"url" doc:"Lien http(s) du fichier"`
+	URL         string `json:"url" doc:"Lien http(s) du fichier, ou lien magnet (envoyé au module torrent : état sent)"`
 	Connections int    `json:"connections,omitempty" minimum:"0" maximum:"32" doc:"0 ou absent : valeur des réglages"`
 	Parts       int    `json:"parts,omitempty" minimum:"0" maximum:"256" doc:"0 ou absent : valeur des réglages"`
 	IfExists    string `json:"ifExists,omitempty" enum:"rename,replace" doc:"Si le fichier existe déjà. Absent : s'arrêter dans l'état exists et attendre une décision (/resolve). rename : télécharger sous « nom (2) ». replace : remplacer le fichier à la fin"`
@@ -519,7 +522,7 @@ type StartRequest struct {
 }
 
 type BatchRequest struct {
-	URLs        []string `json:"urls" minItems:"1" maxItems:"1000" doc:"Liens http(s), lancés dans cet ordre"`
+	URLs        []string `json:"urls" minItems:"1" maxItems:"1000" doc:"Liens http(s) ou magnet, lancés dans cet ordre"`
 	Connections int      `json:"connections,omitempty" minimum:"0" maximum:"32" doc:"Pour chaque lien. 0 ou absent : valeur des réglages"`
 	Parts       int      `json:"parts,omitempty" minimum:"0" maximum:"256" doc:"Pour chaque lien. 0 ou absent : valeur des réglages"`
 	IfExists    string   `json:"ifExists,omitempty" enum:"rename,replace" doc:"Pour chaque lien, si le fichier existe déjà (voir POST /api/downloads)"`
@@ -549,7 +552,7 @@ func (m *Module) startMany(urls []string, nconn, nparts int, ifExists string, li
 	clean := make([]string, len(urls))
 	var bad []string
 	for i, raw := range urls {
-		u, err := checkURL(raw)
+		u, err := m.checkLink(raw)
 		if err != nil {
 			bad = append(bad, fmt.Sprintf("lien %d : %v", i+1, err))
 		}
@@ -572,6 +575,7 @@ func (m *Module) startMany(urls []string, nconn, nparts int, ifExists string, li
 		return nil, fmt.Errorf("plafond : entre 0 et %d Mo/s", maxLimitMBps)
 	}
 	ids := make([]string, len(clean))
+	var magnets []*Download // envoyés au module torrent, hors verrou
 	m.mu.Lock()
 	for i, u := range clean {
 		id := make([]byte, 6)
@@ -580,10 +584,18 @@ func (m *Module) startMany(urls []string, nconn, nparts int, ifExists string, li
 			nconn: nconn, nparts: nparts, ifExists: ifExists, created: time.Now(), mod: m, limitMBps: limitMBps}
 		d.lim.set(int64(limitMBps) * 1e6)
 		m.list = append(m.list, d)
-		m.enqueueLocked(d, "")
+		if isMagnet(u) {
+			d.name, d.state = magnetName(u), Probing
+			magnets = append(magnets, d)
+		} else {
+			m.enqueueLocked(d, "")
+		}
 		ids[i] = d.ID
 	}
 	m.mu.Unlock()
+	for _, d := range magnets {
+		m.sendMagnet(d)
+	}
 	m.requestSave()
 	return ids, nil
 }
@@ -628,7 +640,7 @@ func (m *Module) resume(id, newURL string) error {
 	d.mu.Lock()
 	st, running := d.state, d.running
 	d.mu.Unlock()
-	if running || st == Queued || st == Done {
+	if running || st == Queued || st == Done || st == Sent || st == TorrentAsk {
 		return fmt.Errorf("%w : %s est %s", errConflict, d.ID, st)
 	}
 	m.enqueueLocked(d, newURL)
@@ -704,9 +716,16 @@ func (m *Module) PauseAll() int  { return m.pauseAll() }
 func (m *Module) ResumeAll() int { return m.resumeAll() }
 
 // resolve répond à l'état « exists » : rename (télécharger sous un nom numéroté) ou replace.
+// resolve : décision pour un téléchargement en attente. État exists : rename ou replace. État
+// torrent (fichier .torrent) : torrent (l'envoyer au module torrent) ou download (le télécharger).
 func (m *Module) resolve(id, action string) error {
-	if action != IfExistsRename && action != IfExistsReplace {
-		return fmt.Errorf("action : rename ou replace (%q)", action)
+	want := Exists
+	switch action {
+	case IfExistsRename, IfExistsReplace:
+	case "torrent", "download":
+		want = TorrentAsk
+	default:
+		return fmt.Errorf("action : rename, replace, torrent ou download (%q)", action)
 	}
 	d, err := m.find(id)
 	if err != nil {
@@ -715,12 +734,19 @@ func (m *Module) resolve(id, action string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d.mu.Lock()
-	if d.state != Exists {
+	if d.state != want {
 		st := d.state
 		d.mu.Unlock()
-		return fmt.Errorf("%w : %s est %s, pas en attente de décision", errConflict, d.ID, st)
+		return fmt.Errorf("%w : %s est %s, pas en attente de cette décision", errConflict, d.ID, st)
 	}
-	d.ifExists, d.notice, d.name, d.path = action, "", "", ""
+	switch action {
+	case "torrent":
+		d.torrent, d.notice = "send", ""
+	case "download":
+		d.torrent, d.notice = "download", ""
+	default:
+		d.ifExists, d.notice, d.name, d.path = action, "", "", ""
+	}
 	d.mu.Unlock()
 	m.enqueueLocked(d, "")
 	go m.requestSave()
@@ -949,11 +975,11 @@ func (m *Module) Routes(h core.HTTP) {
 	type resolveIn struct {
 		ID   string `path:"id" doc:"Identifiant du téléchargement"`
 		Body struct {
-			Action string `json:"action" enum:"rename,replace" doc:"rename : télécharger sous « nom (2) ». replace : remplacer le fichier existant à la fin"`
+			Action string `json:"action" enum:"rename,replace,torrent,download" doc:"État exists — rename : télécharger sous « nom (2) » ; replace : remplacer le fichier existant à la fin. État torrent — torrent : envoyer le fichier .torrent au module torrent ; download : le télécharger comme un autre fichier"`
 		}
 	}
-	huma.Register(api, op("resolve-download", http.MethodPost, "/api/downloads/{id}/resolve", "Décider pour un fichier déjà présent",
-		"Pour un téléchargement dans l'état exists. Pour annuler, le retirer de la liste (DELETE).", http.StatusAccepted),
+	huma.Register(api, op("resolve-download", http.MethodPost, "/api/downloads/{id}/resolve", "Décider pour un téléchargement en attente",
+		"Pour un téléchargement dans l'état exists (fichier déjà présent) ou torrent (fichier .torrent). Pour annuler, le retirer de la liste (DELETE).", http.StatusAccepted),
 		func(_ context.Context, in *resolveIn) (*struct{}, error) {
 			return nil, httpErr2(m.resolve(in.ID, in.Body.Action))
 		})

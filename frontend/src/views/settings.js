@@ -13,7 +13,7 @@ import { enhanceNumbers } from '../core/stepper.js';
 import { t, tx, LANGS, resolveLang, locale } from '../i18n/index.js';
 
 const BASE_COLORS = ['bg', 'accent', 'ok', 'err'];
-const NOTIFY = ['done', 'error', 'linkDead', 'exists', 'missing', 'doubtful', 'queueDone', 'apiError'];
+const NOTIFY = ['done', 'error', 'linkDead', 'exists', 'torrentLink', 'missing', 'doubtful', 'queueDone', 'apiError'];
 const KIB = [64, 128, 256, 512, 1024, 2048, 4096];
 const MIB = [64, 128, 256, 512, 1024, 2048];
 const PIPE = [64, 128, 256, 512, 1024, 0]; // 0 = illimité
@@ -25,8 +25,11 @@ const mib = v => v >= 1024 ? v / 1024 + ' ' + t('u.GiB') : v + ' ' + t('u.MiB');
 const get = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
 const set = (o, p, v) => { const k = p.split('.'), last = k.pop(); k.reduce((a, x) => a[x], o)[last] = v; };
 
-export function createSettingsView(el, { api, info, settings, preview, getTheme }) {
+export function createSettingsView(el, { api, info, settings, preview, getTheme, busy }) {
   let cur = settings, inf = info, showToken = false, defaults = null, defaultsErr = '', tab = 'theme';
+  // nouvelle version (module update) : état reçu par setUpdate ; confirmInstall : téléchargements en
+  // cours, l'installation attend une confirmation (ils seront mis en pause puis repris)
+  let upd = null, confirmInstall = false;
   // listes de trackers lues sur les pages des réglages (module torrent) : copie locale, état des lectures
   let tlists = null;
   // associations .torrent / magnet: (Windows) : { supported, torrent, magnet }, relu à chaque affichage
@@ -157,6 +160,8 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
           ${pathRow('downloads.stateFile', 's.dl.state', 'json')}
           ${selRow('downloads.checkEverySec', 's.dl.check',
             [[0, t('s.every.never')], [30, t('s.every.30s')], [60, t('s.every.1m')], [300, t('s.every.5m')], [600, t('s.every.10m')]])}
+          ${(inf.modules || []).includes('torrents') ? selRow('downloads.torrentLinks', 's.dl.torrentLinks',
+            ['ask', 'torrent', 'download'].map(k => [k, t('s.dl.torrentLinks.' + k)]), 'str') : ''}
         </div>
         <h3>${t('s.disk')}</h3>
         <div class="form">
@@ -331,9 +336,45 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
           <dt>${t('s.about.settings')}</dt><dd class="mono">${esc(inf.settingsPath || '')}</dd>
           <dt>${t('s.about.deploy')}</dt><dd class="mono">${esc(inf.configPath || '')}</dd>
           <dt>${t('s.about.forced')}</dt><dd class="mono">${(inf.forced || []).length ? (inf.forced || []).map(esc).join(', ') : t('s.about.none')}</dd>
-        </dl>`;
+        </dl>
+        ${updatePane()}`;
     },
   };
+
+  // Mises à jour (Réglages → À propos) : état, boutons, réglages de la vérification automatique.
+  function updatePane() {
+    if (!api.update || !cur.updates) return '';
+    const u = upd || {}, v = u.latest, busyNow = u.checking || !!u.busy;
+    const when = sec => new Date(sec * 1000).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
+    const status = u.busy === 'install' ? t('s.up.installing')
+      : u.busy === 'download' ? t('s.up.downloading', { v })
+        : u.checking ? t('s.up.checking')
+          : v ? t(u.ready ? 's.up.ready' : 's.up.available', { v })
+            : u.checkedAt ? t('s.up.latest', { when: when(u.checkedAt) }) : t('s.up.never');
+    const how = u.supported === false ? t('s.up.unsupported') : t(u.portable ? 's.up.portable' : 's.up.installed');
+    const confirm = confirmInstall && v && !busyNow
+      ? `<p class="hint">${t('s.up.confirm')}</p>
+         <div class="up-btns"><button class="btn pri" data-up="install-now">${t('s.up.installAnyway')}</button>
+         <button class="btn" data-up="cancel">${t('common.cancel')}</button></div>` : '';
+    const ud = cur.updates;
+    return `<h3>${t('s.up.title')}</h3>
+      ${u.updated ? `<p class="hint">${t('s.up.updated', { v: u.current })}</p>` : ''}
+      <div class="up-status${v ? ' new' : ''}"><b>${esc(status)}</b>${u.error ? `<small class="bad">${esc(u.error)}</small>` : ''}</div>
+      <div class="up-btns">
+        ${v && u.supported !== false && !confirm ? `<button class="btn pri" data-up="install" ${busyNow ? 'disabled' : ''}>${t(u.ready ? 's.up.install' : 's.up.downloadInstall', { v })}</button>` : ''}
+        ${v ? `<button class="btn" data-up="notes">${t('s.up.notes')}</button>` : ''}
+        <button class="btn" data-up="check" ${busyNow ? 'disabled' : ''}>${t('s.up.check')}</button>
+      </div>
+      ${confirm}
+      ${v ? `<p class="hint">${how}</p>` : ''}
+      <div class="stack">
+        ${toggle('updates.auto', 's.up.auto')}
+        <div class="sub-opts${off(ud.auto)}"><div class="form">
+          ${selRow('updates.when', 's.up.when', ['startup', '1h', '6h', 'daily'].map(k => [k, t('s.up.when.' + k)]), 'str')}
+          ${selRow('updates.action', 's.up.action', ['notify', 'download'].map(k => [k, t('s.up.action.' + k)]), 'str')}
+        </div></div>
+      </div>`;
+  }
 
   // État de chaque liste de trackers réglée : trackers trouvés, date de lecture, erreur.
   function trackerListsStatus(addrs) {
@@ -456,6 +497,18 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
     if (da) da.onclick = () => api.openDefaultApps().catch(e => { q('#setErr').textContent = String(e?.message || e); });
     if (tab === 'torrents') readAssoc(); // le choix a pu changer dans Windows entre-temps
 
+    // mises à jour
+    const upErr = e => { q('#setErr').textContent = String(e?.message || e); };
+    const install = () => { confirmInstall = false; api.update.install().catch(upErr); };
+    qa('[data-up]').forEach(b => b.onclick = () => {
+      const k = b.dataset.up;
+      if (k === 'check') api.update.check().catch(upErr);
+      else if (k === 'notes') api.openURL(upd?.url);
+      else if (k === 'install') { if (busy?.()) { confirmInstall = true; render(cur); } else install(); }
+      else if (k === 'install-now') install();
+      else if (k === 'cancel') { confirmInstall = false; render(cur); }
+    });
+
     const ad = q('[data-act=appdir]');
     if (ad) ad.onclick = () => api.win.openAppDir().catch(e => toast({ level: 'error', title: t('s.about.dir'), body: String(e?.message || e) }));
 
@@ -471,5 +524,9 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
   }
 
   render(settings);
-  return { render, setInfo(i) { inf = i; render(cur); } };
+  return {
+    render, setInfo(i) { inf = i; render(cur); },
+    setUpdate(u) { upd = u; if (tab === 'about') render(cur); },
+    showAbout() { tab = 'about'; render(cur); el.querySelector('.set-body').scrollTop = 0; },
+  };
 }

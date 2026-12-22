@@ -14,6 +14,7 @@ type TrayTipTexts struct {
 	Pct     string `json:"pct"`     // « {v} % »
 	Rate    string `json:"rate"`    // unité de débit : « Mo/s »
 	Decimal string `json:"decimal"` // séparateur décimal : « , » ou « . »
+	Update  string `json:"update"`  // « Nouvelle version {v} disponible »
 }
 
 // Activity : téléchargements en cours (fournie par l'assemblage, main.go).
@@ -24,10 +25,19 @@ type Activity struct {
 	Speed    float64 // octets/s, téléchargements en phase de téléchargement
 }
 
-// trayTip : « NgBlays - Downloader\n2 téléchargements · 45 % · 31,2 Mo/s ».
-func trayTip(name string, t TrayTipTexts, a Activity) string {
+// trayTip : « NgBlays - Downloader\n2 téléchargements · 45 % · 31,2 Mo/s », suivi de
+// « Nouvelle version 2.1.0.3 disponible » si upd (nouvelle version connue) n'est pas vide.
+func trayTip(name string, t TrayTipTexts, a Activity, upd string) string {
+	s := name + "\n" + activityTip(t, a)
+	if upd != "" && t.Update != "" {
+		s += "\n" + strings.ReplaceAll(t.Update, "{v}", upd)
+	}
+	return s
+}
+
+func activityTip(t TrayTipTexts, a Activity) string {
 	if a.Count == 0 {
-		return name + "\n" + t.Idle
+		return t.Idle
 	}
 	s := t.One
 	if a.Count > 1 {
@@ -40,5 +50,5 @@ func trayTip(name string, t TrayTipTexts, a Activity) string {
 	if t.Decimal != "" {
 		rate = strings.Replace(rate, ".", t.Decimal, 1)
 	}
-	return name + "\n" + s + " · " + rate + " " + t.Rate
+	return s + " · " + rate + " " + t.Rate
 }

@@ -90,6 +90,7 @@ export default {
     'state.queued': 'Queued', 'state.probing': 'Connecting…', 'state.checking': 'Checking the seam…',
     'state.downloading': 'Downloading', 'state.verifying': 'SHA-256 hash…', 'state.moving': 'Moving…',
     'state.done': 'Done', 'state.error': 'Error', 'state.paused': 'Paused', 'state.exists': 'Already there',
+    'state.torrent': 'Torrent file', 'state.sent': '→ Torrents',
 
     // log levels
     'level.error': 'errors', 'level.warn': 'warnings', 'level.info': 'info', 'level.debug': 'details', 'level.trace': 'trace',
@@ -101,7 +102,7 @@ export default {
     'act.delete': 'Delete…', 'act.leaveQueue': 'Remove from queue',
 
     // form
-    'dl.placeholder': 'Paste one or more http(s) links… (one per line)',
+    'dl.placeholder': 'Paste one or more http(s) or magnet links… (one per line)',
     'dl.conn.tip': 'Simultaneous connections for each download (1 to 32)', 'dl.conn.unit': 'conn.',
     'dl.parts.tip': 'Number of parts per file at the start (1 to 256)', 'dl.parts.unit': 'parts',
     'dl.submit': 'Download', 'dl.submitN': p => `Download (${p.n})`,
@@ -128,6 +129,9 @@ export default {
     'card.pausedText': 'The partial file is kept. On resume, the link and the seam are checked before continuing.',
     'card.exists': 'This file already exists',
     'card.exists.rename': 'Download anyway', 'card.exists.replace': 'Replace the file', 'card.exists.show': 'Show',
+    'card.torrent': 'This is a torrent file', 'card.torrent.send': 'Send to torrents', 'card.torrent.download': 'Download the file',
+    'card.torrent.hint': '“Send to torrents” adds it to the Torrents tab, which downloads its content. “Download the file” only saves the .torrent. The default choice is in Settings → Downloads.',
+    'card.sent': 'Sent to torrents', 'card.sent.text': 'Its content is downloading in the Torrents tab.', 'card.sent.go': 'Show in Torrents',
     'card.exists.hint': '“Download anyway” saves a numbered copy, “name (2)”. “Replace” overwrites the existing file when the download ends.',
     'card.queued': p => `Queued · ${p.pos}${p.pos % 10 === 1 && p.pos % 100 !== 11 ? 'st' : p.pos % 10 === 2 && p.pos % 100 !== 12 ? 'nd' : p.pos % 10 === 3 && p.pos % 100 !== 13 ? 'rd' : 'th'} in line`,
     'card.queuedText': p => `At most ${p.n} simultaneous download${s(p.n)} (Settings).`,
@@ -224,7 +228,7 @@ export default {
     // notifications
     's.n.event': 'Event', 's.n.app': 'In the app', 's.n.system': 'Windows',
     's.n.done': 'Download complete', 's.n.error': 'Failure (network, disk)', 's.n.linkDead': 'Dead link: a new link is needed',
-    's.n.exists': 'File already there: decision needed', 's.n.missing': 'File gone from disk',
+    's.n.exists': 'File already there: decision needed', 's.n.torrentLink': 'Torrent link: to decide, or sent to torrents', 's.n.missing': 'File gone from disk',
     's.n.doubtful': 'Resume: doubtful bytes downloaded again', 's.n.queueDone': 'All downloads complete',
     's.n.apiError': 'The API does not start (port in use…)',
     's.n.duration': 'Display time in the app', 's.n.duration.sub': 'Hovering keeps the notification open.',
@@ -253,12 +257,34 @@ export default {
     // about
     's.about.app': 'Application', 's.about.version': 'Version', 's.about.mock': '(simulated backend, browser)',
     's.about.dir': 'App folder', 's.about.open': 'Open', 's.about.settings': 'Settings', 's.about.deploy': 'Deployment', 's.about.forced': 'Forced', 's.about.none': 'none',
+    // updates (Settings → About)
+    's.up.title': 'Updates', 's.up.check': 'Check now', 's.up.notes': 'See what\'s new',
+    's.up.install': 'Install version {v}', 's.up.downloadInstall': 'Download and install version {v}',
+    's.up.checking': 'Looking for a new version…', 's.up.downloading': 'Downloading version {v}…',
+    's.up.installing': 'Installing: the app will close and come back…',
+    's.up.available': 'New version available: {v}', 's.up.ready': 'Version {v} downloaded, ready to install',
+    's.up.latest': 'Up to date (checked {when})', 's.up.never': 'Not checked yet since startup',
+    's.up.updated': 'Update installed: version {v}.',
+    's.up.installed': 'The new version\'s setup installs without a window, then restarts the app. Settings and lists are kept.',
+    's.up.portable': 'Portable version: the exe is replaced by the new version\'s, then restarted. Settings and lists are kept.',
+    's.up.unsupported': 'Installing is only possible on Windows.',
+    's.up.confirm': 'Downloads are in progress: they will be paused during the update, then resume on their own.',
+    's.up.installAnyway': 'Install anyway',
+    's.up.auto': 'Check automatically', 's.up.auto.sub': 'Asks GitHub for the latest published version. It is never installed without you.',
+    's.up.when': 'Interval', 's.up.when.sub': 'Always at startup, then at this interval while the app stays open, even hidden.',
+    's.up.when.startup': 'Only at startup', 's.up.when.1h': 'Every hour', 's.up.when.6h': 'Every 6 hours', 's.up.when.daily': 'Once a day',
+    's.up.action': 'When a new version is found', 's.up.action.sub': 'Either way, installing waits for your click.',
+    's.up.action.notify': 'Just let me know', 's.up.action.download': 'Download it, ready to install',
+    'up.toast.new': 'New version {v} available', 'up.toast.ready': 'Version {v} ready to install',
+    'up.toast.body': 'Settings → About to install it.',
     // speed limit
     'lim.on': 'Global limit: {v} MB/s — click to remove', 'lim.off': 'Turn on the global limit ({v} MB/s, set in Settings → Downloads)',
     'lim.fig': 'max {v}',
     'dr.limit': 'Limit for this download', 'dr.limit.sub': '0: none (the global limit still applies when on)', 'dr.limit.unit': 'MB/s',
     's.limit': 'Speed limit', 's.limit.hint': 'Shared by every connection of every download. The button next to the figures turns it on or off without losing the value. A limit for a single download is set in its Details panel.',
     's.dl.limitOn': 'Global limit on', 's.dl.limitOn.sub': 'Caps the app\'s total speed.',
+    's.dl.torrentLinks': 'Links to a .torrent file', 's.dl.torrentLinks.sub': 'Pasted here, or received through the API and the browser extension. Magnet links always go to the Torrents tab.',
+    's.dl.torrentLinks.ask': 'Ask every time', 's.dl.torrentLinks.torrent': 'Send them to torrents', 's.dl.torrentLinks.download': 'Download the file',
     's.net': 'HTTP requests', 's.dl.ua': 'User-Agent', 's.dl.ua.sub': 'Identity sent to servers. A browser one avoids refusals (403) from some hosts.', 's.dl.limit': 'Maximum speed', 's.dl.limit.sub': 'All downloads combined.',
     // system
     's.tab.system': 'System',
@@ -328,6 +354,7 @@ export default {
     's.sys.screen': 'Also keep the screen on', 's.sys.screen.sub': 'Only while downloading.',
     // notification area icon
     'tray.open': 'Open', 'tray.pauseAll': 'Pause all', 'tray.resumeAll': 'Resume all', 'tray.quit': 'Quit',
+    'tray.updateNew': 'New version {v}…', 'tray.updateReady': 'Install version {v}', 'tray.update': 'New version {v} available',
     'tray.idle': 'No download in progress', 'tray.one': '1 download', 'tray.many': '{n} downloads',
   },
 };

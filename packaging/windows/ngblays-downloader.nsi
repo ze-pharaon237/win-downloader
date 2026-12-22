@@ -5,6 +5,10 @@
 ; EBWebView\), le dossier doit donc être accessible en écriture, ce que C:\Program Files n'est pas.
 ;
 ; Mise à jour : relancer un setup plus récent. Seul l'exe est remplacé ; les données ne sont jamais touchées.
+; Mise à jour lancée par l'appli (Réglages → À propos, internal/update) :
+;   setup.exe /S /UPDATE [/HIDDEN] /D=<dossier de l'appli>
+; /UPDATE attend que l'appli se ferme (elle le fait d'elle-même), ne recrée pas les raccourcis
+; supprimés et relance l'appli à la fin (--updated) ; /HIDDEN la relance sans fenêtre (--hidden).
 ; Désinstallation : Paramètres Windows → Applications, ou uninstall.exe. Les données ne sont supprimées que
 ; si on le confirme ; les fichiers téléchargés, jamais.
 ;
@@ -69,6 +73,9 @@ BrandingText "${APP} ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "French"
 
+Var Update ; 1 : mise à jour lancée par l'appli (/UPDATE)
+Var Hidden ; 1 : la relancer sans fenêtre (/HIDDEN)
+
 VIProductVersion "${VERSION}" ; X.Y.Z.W (wails.json)
 VIAddVersionKey /LANG=${LANG_FRENCH} "ProductName" "${APP}"
 VIAddVersionKey /LANG=${LANG_FRENCH} "ProductVersion" "${VERSION}"
@@ -115,6 +122,17 @@ FunctionEnd
 ; Ancienne version installée sous le nom « Rafale » : elle n'est pas remplacée (autre dossier, autre exe).
 ; On le signale une fois ; ses données restent dans son dossier.
 Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/HIDDEN" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Hidden 1
+  ${EndIf}
   ReadRegStr $0 HKCU "${OLD_UNINST_KEY}" "InstallLocation"
   ${If} $0 != ""
   ${AndIfNot} ${Silent}
@@ -146,14 +164,41 @@ Function EnsureWebView2
   ${EndIf}
 FunctionEnd
 
+; Mise à jour lancée par l'appli : sa fenêtre est déjà fermée, mais le processus peut encore enregistrer
+; ses listes ; on attend que l'exe puisse être remplacé (30 s au plus).
+Function WaitExeFree
+  ${If} $Update != 1
+  ${OrIfNot} ${FileExists} "$INSTDIR\${EXENAME}"
+    Return
+  ${EndIf}
+  StrCpy $R9 0
+  retry:
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${EXENAME}" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      Return
+    ${EndIf}
+    ${If} $R9 < 60
+      IntOp $R9 $R9 + 1
+      Sleep 500
+      Goto retry
+    ${EndIf}
+FunctionEnd
+
 Section "${APP} (obligatoire)" SecApp
   SectionIn RO
   Call CloseApp
+  Call WaitExeFree
   Call EnsureWebView2
   SetOutPath "$INSTDIR"
   File "/oname=${EXENAME}" "${EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXENAME}"
+  ; mise à jour lancée par l'appli : un raccourci supprimé par l'utilisateur n'est pas recréé
+  ${If} $Update != 1
+  ${OrIf} ${FileExists} "$SMPROGRAMS\${APP}.lnk"
+    CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXENAME}"
+  ${EndIf}
 
   WriteRegStr HKCU "${REG_KEY}" "InstallDir" "$INSTDIR"
   ; « Applications installées » de Windows
@@ -171,13 +216,29 @@ Section "${APP} (obligatoire)" SecApp
 SectionEnd
 
 Section "Raccourci sur le bureau" SecDesktop
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXENAME}"
+  ${If} $Update != 1
+  ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"
+    CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXENAME}"
+  ${EndIf}
 SectionEnd
+
+; Mise à jour lancée par l'appli : elle revient toute seule, dans l'état où elle était.
+Function .onInstSuccess
+  ${If} $Update == 1
+    ${If} $Hidden == 1
+      Exec '"$INSTDIR\${EXENAME}" --updated --hidden'
+    ${Else}
+      Exec '"$INSTDIR\${EXENAME}" --updated'
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 Section "Uninstall"
   Call un.CloseApp
   Delete "$INSTDIR\${EXENAME}"
   Delete "$INSTDIR\uninstall.exe"
+  Delete "$INSTDIR\${EXENAME}.old" ; exe portable remplacé par une mise à jour
+  RMDir /r "$INSTDIR\updates" ; nouvelle version téléchargée par l'appli, pas encore installée
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
 

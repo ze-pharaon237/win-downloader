@@ -71,6 +71,7 @@ type App struct {
 
 	// Info-bulle de l'icône : calculée ici (la page peut dormir), textes fournis par l'interface.
 	activity func() Activity
+	update   func() (version string, ready bool)
 	tipTexts atomic.Pointer[TrayTipTexts]
 
 	done chan struct{} // fermé à l'arrêt : fin des goroutines de la fenêtre
@@ -92,6 +93,8 @@ type Info struct {
 
 const (
 	EventNotifyClick = "notify:click"
+	// EventShowUpdate : menu de l'icône, « Nouvelle version… » : la page ouvre Réglages → À propos.
+	EventShowUpdate = "update:show"
 	// EventWindowVisible : la fenêtre passe à l'écran (true) ou est réduite / cachée (false).
 	EventWindowVisible = "win:visible"
 )
@@ -108,6 +111,10 @@ type Config struct {
 	Activity   func() Activity        // téléchargements en cours : info-bulle de l'icône
 	ResumeAll  func()                 // menu de l'icône
 	OnShutdown func()                 // arrêt des modules, à la fermeture de la fenêtre
+	// Nouvelle version (internal/update) : version connue (vide sinon) et si elle est prête à
+	// installer, pour l'info-bulle et le menu de l'icône ; InstallUpdate depuis ce menu.
+	Update        func() (version string, ready bool)
+	InstallUpdate func() error
 	// OnOpen : l'exe relancé avec des arguments (fichier .torrent, lien magnet: ouverts par Windows)
 	// alors que l'appli tourne déjà : arguments de la deuxième instance et son dossier de travail.
 	OnOpen func(args []string, dir string)
@@ -117,13 +124,26 @@ func New(bus *core.Bus, c Config) *App {
 	c.Info.Backdrop, c.Info.Tray = backdrop.Supported(), tray.Supported
 	a := &App{bus: bus, name: c.Name, info: c.Info, apiStatus: c.APIStatus, forced: c.Forced,
 		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown, onOpen: c.OnOpen, activity: c.Activity,
-		winSig: make(chan struct{}, 1), done: make(chan struct{})}
+		update: c.Update, winSig: make(chan struct{}, 1), done: make(chan struct{})}
 	if tray.Supported {
 		a.tray = tray.New(c.Name, tray.Actions{
 			Open:      func() { a.focus(options.SecondInstanceData{}) },
 			PauseAll:  c.PauseAll,
 			ResumeAll: c.ResumeAll,
 			Quit:      a.quitNow,
+			Update:    c.Update,
+			ShowUpdate: func() {
+				a.focus(options.SecondInstanceData{})
+				a.toPage(core.Event{Name: EventShowUpdate})
+			},
+			InstallUpdate: func() {
+				if c.InstallUpdate == nil {
+					return
+				}
+				if err := c.InstallUpdate(); err != nil {
+					core.Log.Errorf("mise à jour depuis l'icône : %v", err)
+				}
+			},
 		})
 	}
 	return a
@@ -306,12 +326,22 @@ func (a *App) tipLoop() {
 		if texts == nil || a.activity == nil {
 			continue // textes pas encore reçus : l'info-bulle garde le nom de l'appli
 		}
-		if s := trayTip(a.name, *texts, a.activity()); s != last {
+		upd := ""
+		if a.update != nil {
+			upd, _ = a.update()
+		}
+		if s := trayTip(a.name, *texts, a.activity(), upd); s != last {
 			last = s
 			a.tray.SetTip(s)
 		}
 	}
 }
+
+// Hidden : fenêtre cachée ou réduite (une mise à jour relance alors l'appli sans fenêtre).
+func (a *App) Hidden() bool { return !mainwin.Visible() }
+
+// Quit ferme vraiment l'appli, même si Réglages → Système fait cacher la fenêtre (mise à jour).
+func (a *App) Quit() { a.quitNow() }
 
 // quitNow : « Quitter » du menu de l'icône.
 func (a *App) quitNow() {

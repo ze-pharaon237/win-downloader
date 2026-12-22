@@ -73,6 +73,10 @@ Si la base ne s'ouvre pas, le moteur démarre avec une base en mémoire et l'ong
 - **Pairs perdus** : les 500 dernières connexions fermées par torrent. Les rappels d'anacrolix arrivent sous son verrou : ils ne notent que la connexion et l'heure ; la boucle du moteur lit les compteurs une seconde plus tard. Les coupures dues à une pause ne sont pas gardées.
 - **Notre adresse** : trackers et PEX nous renvoient notre propre adresse (IP publique + port d'écoute). anacrolix tentait alors en boucle un hole punching vers nous-mêmes. L'IP est reconnue quand deux pairs d'IP différentes la donnent dans la poignée de main étendue (`yourip`), puis l'adresse exacte est écartée (`Client.MarkSelfAddr`, ajouté par l'overlay).
 
+## Liens reçus par le downloader
+
+Un lien `magnet:` collé dans l'onglet Téléchargements ou envoyé à `POST /api/downloads` (extension du navigateur) va au module torrent ; un lien http(s) vers un fichier `.torrent` aussi, selon Réglages → Téléchargements → « Liens vers un fichier .torrent » (`downloads.torrentLinks` : demander, envoyer, télécharger). Le downloader lit le `.torrent` en mémoire et appelle `Module.Add` (sans changer d'onglet) ; la ligne reste dans sa liste, marquée « → Torrents » (état `sent`, `torrentId`), avec un bouton vers le torrent. Branchement dans `main.go` (`downloader.SetTorrent`), logique dans `internal/downloader/torrent.go`.
+
 ## Ouverture par Windows
 
 Réglages → Torrents → « Ouvrir les .torrent et les liens magnet » écrit l'association sous `HKCU\Software\Classes` (`internal/platform/assoc`, détail dans [configuration.md](configuration.md)). L'exe lancé avec des liens ou des chemins en arguments les ajoute ; si l'appli tourne déjà, la nouvelle instance les lui passe et s'arrête. Le désinstalleur retire ces clés.

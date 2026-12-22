@@ -46,6 +46,8 @@ const (
 	Paused      State = "paused"      // en pause ou interrompu : reprenable
 	Queued      State = "queued"      // attend une place (Réglages → téléchargements simultanés)
 	Exists      State = "exists"      // un fichier du même nom existe déjà : attend la décision (voir IfExists)
+	TorrentAsk  State = "torrent"     // fichier .torrent : attend la décision (module torrent ou téléchargement normal)
+	Sent        State = "sent"        // envoyé au module torrent (lien magnet ou fichier .torrent) : terminé ici
 )
 
 // IfExists : que faire si le fichier final existe déjà dans le dossier de destination.
@@ -55,7 +57,11 @@ const (
 	IfExistsReplace = "replace" // télécharger et remplacer le fichier existant à la fin
 )
 
-var errExists = errors.New("un fichier du même nom existe déjà")
+var (
+	errExists     = errors.New("un fichier du même nom existe déjà")
+	errTorrentAsk = errors.New("fichier torrent : en attente de décision")
+	errSent       = errors.New("envoyé au module torrent")
+)
 
 func (s State) active() bool {
 	return s == Probing || s == Checking || s == Downloading || s == Verifying || s == Moving
@@ -145,6 +151,8 @@ type Download struct {
 	running    bool
 	pendingURL string  // nouveau lien à utiliser au prochain lancement (file d'attente)
 	ifExists   string  // IfExists*
+	torrent    string  // fichier .torrent : "" = selon Config.TorrentLinks, "send" ou "download" (décision prise)
+	torrentID  string  // empreinte du torrent une fois envoyé au module torrent (état sent)
 	mod        *Module // module propriétaire (journal, notifications, réglages à chaud)
 	buf        int     // taille du tampon par connexion pour cette session
 	missing    bool    // le fichier (final, ou partiel en pause) n'existe plus sur le disque
@@ -209,6 +217,10 @@ func (d *Download) run(ctx, app context.Context, newURL string) {
 		d.state, d.finished = Done, time.Now()
 	case errors.Is(err, errExists):
 		d.state = Exists
+	case errors.Is(err, errTorrentAsk):
+		d.state = TorrentAsk
+	case errors.Is(err, errSent):
+		d.state, d.finished = Sent, time.Now()
 	case ctx.Err() != nil:
 		d.state = Paused
 		if app.Err() != nil {
@@ -230,6 +242,11 @@ func (d *Download) finished_(st State, name string, elapsed float64, size int64,
 	case Exists:
 		d.logf(lvWarn, 0, "Un fichier du même nom existe déjà : en attente de décision")
 		d.notify("exists", "Fichier déjà présent", name+" : télécharger quand même, remplacer ou annuler ?")
+	case TorrentAsk:
+		d.logf(lvInfo, 0, "Fichier torrent : en attente de décision (module torrent ou téléchargement normal)")
+		d.notify(notifyTorrent, "Fichier torrent", name+" : l'envoyer au module torrent ou le télécharger ?")
+	case Sent:
+		d.sentNote()
 	case Paused:
 		d.logf(lvInfo, 0, "En pause")
 	case Failed:
@@ -317,6 +334,20 @@ func (d *Download) probe(ctx context.Context, newURL string) error {
 		return err
 	}
 	d.logf(lvInfo, 0, "Fichier « %s », %s, type %s, reprises par plages : %s", r.name, fmtBytes(r.size), orDash(r.ctype), yesNo(r.ranges))
+	if isTorrentFile(r) {
+		switch d.torrentAction() {
+		case "ask":
+			d.mu.Lock()
+			d.name = r.name
+			d.mu.Unlock()
+			return errTorrentAsk
+		case "send":
+			if r.size <= maxTorrentBytes {
+				return d.sendTorrent(ctx, u, r.name)
+			}
+			d.logf(lvWarn, 0, "Fichier torrent trop gros pour le module torrent (%s) : téléchargé normalement", fmtBytes(r.size))
+		}
+	}
 	if isHTML(r.ctype) {
 		return fail(KindLink, "le lien renvoie une page web (HTML) et non un fichier : lien expiré, page de connexion ou d'erreur ?")
 	}
@@ -1073,7 +1104,7 @@ type Snapshot struct {
 	Received    int64      `json:"received"`
 	Verified    int64      `json:"verified" doc:"Octets déjà passés dans le calcul d'empreinte"`
 	Speed       float64    `json:"speed"`
-	State       State      `json:"state" enum:"queued,probing,checking,downloading,verifying,moving,done,error,paused,exists" doc:"exists : un fichier du même nom existe déjà, voir /resolve"`
+	State       State      `json:"state" enum:"queued,probing,checking,downloading,verifying,moving,done,error,paused,exists,torrent,sent" doc:"exists : un fichier du même nom existe déjà, voir /resolve. torrent : fichier .torrent, l'envoyer au module torrent ou le télécharger (voir /resolve). sent : envoyé au module torrent"`
 	Error       string     `json:"error,omitempty"`
 	ErrorKind   ErrKind    `json:"errorKind,omitempty" enum:"link,network,disk" doc:"link : proposer un nouveau lien"`
 	Notice      string     `json:"notice,omitempty" doc:"Information de reprise (raccord vérifié, interruption…)"`
@@ -1088,6 +1119,7 @@ type Snapshot struct {
 	Missing     bool       `json:"missing,omitempty" doc:"Le fichier (final, ou partiel en pause) n'existe plus sur le disque"`
 	LimitMBps   int        `json:"limitMBps,omitempty" doc:"Plafond propre à ce téléchargement (Mo/s) ; absent : seulement le plafond global"`
 	Interrupted bool       `json:"interrupted,omitempty" doc:"Interrompu par la fermeture de l'appli (repris au démarrage selon Réglages → Système)"`
+	TorrentID   string     `json:"torrentId,omitempty" doc:"État sent : empreinte du torrent dans le module torrent"`
 	Conns       []ConnSnap `json:"conns,omitzero" doc:"Connexions ; absent en mode allégé (light=true)"`
 	Segments    []SegSnap  `json:"segments,omitzero" doc:"Plages du fichier ; absent en mode allégé (light=true)"`
 }
@@ -1115,7 +1147,7 @@ func (d *Download) snapshot(dt float64) Snapshot {
 	s := Snapshot{ID: d.ID, URL: d.url, Name: d.name, Path: d.path, Part: d.part, Size: d.size, State: d.state,
 		Error: d.err, ErrorKind: d.kind, Notice: d.notice, SHA256: d.sha, Connections: d.nconn, Parts: d.nparts,
 		Splits: d.splits, Drops: d.drops, Verified: d.verified.Load(), Elapsed: d.elapsed, Created: d.created, Missing: d.missing,
-		LimitMBps: d.limitMBps, Interrupted: d.interrupted,
+		LimitMBps: d.limitMBps, Interrupted: d.interrupted, TorrentID: d.torrentID,
 		Conns: make([]ConnSnap, 0, len(d.conns)), Segments: make([]SegSnap, 0, len(d.segs))}
 	if !d.finished.IsZero() {
 		f := d.finished

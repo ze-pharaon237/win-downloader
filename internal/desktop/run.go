@@ -15,7 +15,12 @@ import (
 	"ngblays-downloader/internal/platform/autostart"
 	"ngblays-downloader/internal/platform/tray"
 	"ngblays-downloader/internal/settings"
+	"ngblays-downloader/internal/update"
 )
+
+// InstanceID : verrou d'instance unique de Wails (voir aussi platform/instance, relance après une
+// mise à jour).
+const InstanceID = "ngblays-downloader-3f6c1e0a-7d2b-4c5e-9a81-2b7f4d9e6c13"
 
 // Run ouvre la fenêtre et ne rend la main qu'à sa fermeture. assets : l'interface (index.html à la
 // racine) ; bindings : les services des modules exposés au JS, en plus d'App.
@@ -29,9 +34,11 @@ func (a *App) Run(assets fs.FS, bindings []any) error {
 		}
 	}
 	byWindows := slices.Contains(os.Args[1:], autostart.Flag)
-	startHidden := byWindows && sys.StartHidden && sys.Tray && tray.Supported
+	// Relancée par une mise à jour alors que la fenêtre était cachée ou réduite : de même.
+	hide := byWindows && sys.StartHidden || slices.Contains(os.Args[1:], update.ArgHidden)
+	startHidden := hide && sys.Tray && tray.Supported
 	startState := options.Normal
-	if byWindows && sys.StartHidden && !startHidden {
+	if hide && !startHidden {
 		startState = options.Minimised // pas d'icône pour retrouver une fenêtre cachée : simplement réduite
 	}
 	a.offscreenStart = startHidden || startState == options.Minimised
@@ -68,7 +75,7 @@ func (a *App) Run(assets fs.FS, bindings []any) error {
 		},
 		// Une seule instance : relancer l'exe remet simplement la fenêtre existante au premier plan.
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId:               "ngblays-downloader-3f6c1e0a-7d2b-4c5e-9a81-2b7f4d9e6c13",
+			UniqueId:               InstanceID,
 			OnSecondInstanceLaunch: a.focus,
 		},
 	})
