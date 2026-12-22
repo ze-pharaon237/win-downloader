@@ -1,5 +1,5 @@
 // Champs numériques : les flèches natives sont masquées (CSS) et remplacées par − et + aux couleurs du thème.
-// Clavier : ↑/↓ (Maj : ×10). Molette quand le champ a le focus. Valeur ramenée dans [min, max] en quittant le champ.
+// Pas : attribut step (1 par défaut, 0.1 pour un ratio…). Clavier : ↑/↓ (Maj : ×10). Molette quand le champ a le focus. Valeur ramenée dans [min, max] en quittant le champ.
 // Usage : enhanceNumbers(racine) après avoir créé des <input type="number">. Idempotent.
 export function enhanceNumbers(root) {
   root.querySelectorAll('input[type=number]:not([data-step])').forEach(inp => {
@@ -24,9 +24,11 @@ export function enhanceNumbers(root) {
       return b;
     }
     const lim = () => [inp.min === '' ? -Infinity : +inp.min, inp.max === '' ? Infinity : +inp.max];
+    const unit = +inp.step > 0 ? +inp.step : 1, dec = (String(unit).split('.')[1] || '').length;
+    const snap = v => +(Math.round(v / unit) * unit).toFixed(dec);
     function step(dir, k = 1) {
       const [lo, hi] = lim(), v = Number.isFinite(+inp.value) && inp.value !== '' ? +inp.value : lo;
-      inp.value = Math.min(hi, Math.max(lo, v + dir * k));
+      inp.value = Math.min(hi, Math.max(lo, snap(v + dir * k * unit)));
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       sync();
     }
@@ -47,7 +49,7 @@ export function enhanceNumbers(root) {
     inp.addEventListener('blur', () => {
       const [lo, hi] = lim();
       if (inp.value === '') return;
-      const v = Math.min(hi, Math.max(lo, Math.round(+inp.value)));
+      const v = Math.min(hi, Math.max(lo, snap(+inp.value)));
       if (String(v) !== inp.value) { inp.value = v; commit(); }
       sync();
     });

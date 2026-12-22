@@ -16,6 +16,8 @@
 │   ├───────────┤                                                                      │
 │   │  power    │  (demande d'alimentation Windows tant qu'un téléchargement tourne)       │
 │   ├───────────┤                                                                      │
+│   │ torrents  │  (onglet Torrents : file, seed, moteur anacrolix, voir torrent.md)       │
+│   ├───────────┤                                                                      │
 │   │downloader │──────────▶│ (core)   │─────────────▶ api : SSE /api/events ─────────┼──▶ clients HTTP
 │   └───────────┘            └──────────┘                                              │
 │        ▲  Bindings() : méthodes appelées par le JS (window.go.<paquet>.Service)       │
@@ -41,21 +43,21 @@ type Module interface {
 }
 ```
 
-`main.go` tient la liste des modules. Ni `desktop` ni l'API ne connaissent un module en particulier. **Ajouter un module** : créer `internal/<nom>/`, implémenter l'interface, ajouter une ligne dans `main.go`. Ses méthodes, ses routes (documentées automatiquement) et ses événements sont alors branchés.
+`main.go` tient la liste des modules. Ni `desktop` ni l'API ne connaissent un module en particulier. L'interface reçoit la liste des modules démarrés (`info.modules`) et ne crée que leurs onglets (`data-module` dans `index.html`) : un module retiré de `main.go` emporte son onglet. **Ajouter un module** : créer `internal/<nom>/`, implémenter l'interface, ajouter une ligne dans `main.go`. Ses méthodes, ses routes (documentées automatiquement) et ses événements sont alors branchés.
 
 ### Sens des dépendances
 
 ```
-core  ◀──  settings, downloader, notify, icons, power, api  ◀──  desktop  ◀──  main.go
+core  ◀──  settings, downloader, torrent, notify, icons, power, api  ◀──  desktop  ◀──  main.go
                     │                                         │
                     └──────────────▶  platform/*  ◀───────────┘
 ```
 
 - `core` ne dépend d'aucun paquet du projet, ni de Wails ; seulement de huma, pour le type `huma.API` des routes. Il contient aussi la lecture de `config.ini` (`appconfig.go`) et le journal technique (`logger.go`), qui sert de journal à Wails.
 - Les modules dépendent de `core` seulement. Ils publient via l'interface `core.Emitter`, sans jamais appeler Wails, ce qui permet de les tester avec un simple `go test` sous Linux.
-- Les modules ne se connaissent pas entre eux. En particulier, `downloader` ne lit pas les réglages : `main.go` lui passe une fonction `func() downloader.Config`, relue à chaque usage.
+- Les modules ne se connaissent pas entre eux. En particulier, `downloader` et `torrent` ne lisent pas les réglages : `main.go` leur passe une fonction `func() downloader.Config` (ou `torrent.Config`), relue à chaque usage. `downloader` et `torrent` ne partagent aucun code : les volumes de données (connexions d'un côté, centaines de pairs, de fichiers et de pièces de l'autre) sont trop différents.
 - Seul `internal/desktop` importe Wails : `App` (méthodes appelées par le JS sous `window.go.desktop.App`, cycle de vie, dialogues, notifications) et `Run` (options de la fenêtre, démarrage caché). Il ne fait aucun appel système.
-- Tout ce qui parle au système est dans `internal/platform/<sujet>` : `autostart` (registre Run), `backdrop` (matériau DWM), `dialog` (erreur fatale), `keepawake` (demande d'alimentation), `mainwin` (fenêtre principale : handle, et suivi réduite / cachée par `SetWinEventHook` sur un thread dédié), `shell` (ouvrir, afficher dans l'Explorateur), `shellicon` (icônes et miniatures du shell, COM), `toast` (notifications Windows et leurs icônes), `tray` (zone de notification ; Wails v2 n'en a pas : thread dédié, fenêtre invisible et boucle de messages Win32), `webview` (page WebView2 cachée puis suspendue, par go-webview2, la bibliothèque WebView2 de Wails). Chaque sous-paquet a une API commune à tous les systèmes : l'implémentation Windows est dans `*_windows.go`, une version neutre dans `*_other.go` (tests, `go vet`, `make ui`). Aucun fichier propre à un système n'existe ailleurs.
+- Tout ce qui parle au système est dans `internal/platform/<sujet>` : `assoc` (ouverture des `.torrent` et liens `magnet:`, registre `HKCU\Software\Classes`), `autostart` (registre Run), `backdrop` (matériau DWM), `dialog` (erreur fatale), `keepawake` (demande d'alimentation), `mainwin` (fenêtre principale : handle, et suivi réduite / cachée par `SetWinEventHook` sur un thread dédié), `proc` (temps CPU du processus, pour le journal détaillé des torrents), `shell` (ouvrir, afficher dans l'Explorateur), `shellicon` (icônes et miniatures du shell, COM), `toast` (notifications Windows et leurs icônes), `tray` (zone de notification ; Wails v2 n'en a pas : thread dédié, fenêtre invisible et boucle de messages Win32), `webview` (page WebView2 cachée puis suspendue, par go-webview2, la bibliothèque WebView2 de Wails). Chaque sous-paquet a une API commune à tous les systèmes : l'implémentation Windows est dans `*_windows.go`, une version neutre dans `*_other.go` (tests, `go vet`, `make ui`). Aucun fichier propre à un système n'existe ailleurs.
 - `platform` ne connaît ni Wails ni les modules (seulement `core`, pour le journal) : `desktop` et les modules l'appellent, jamais l'inverse.
 
 ### Pourquoi pas un `App` qui expose tout ?
@@ -75,8 +77,8 @@ store.BeforeChange(func(old, new settings.Settings) error { … }) // peut refus
 store.AfterChange(func(old, new settings.Settings) { … })
 ```
 
-- `BeforeChange` : `downloader.CheckConfig` crée les dossiers (échec → refusé) ; `api.Apply` ouvre le nouveau port **avant** de fermer l'ancien (occupé → refusé, rien ne change).
-- `AfterChange` : `downloader.Reconfigure` (limite de simultanés → la file repart ; fichier d'état → écrit tout de suite ; tampon, passage sur le disque, journal, vérification des fichiers) ; nouveau fichier ou niveau du journal technique → rouvert.
+- `BeforeChange` : `downloader.CheckConfig` et `torrent.CheckConfig` créent les dossiers (échec → refusé) ; `api.Apply` ouvre le nouveau port **avant** de fermer l'ancien (occupé → refusé, rien ne change).
+- `AfterChange` : `downloader.Reconfigure` (limite de simultanés → la file repart ; fichier d'état → écrit tout de suite ; tampon, passage sur le disque, journal, vérification des fichiers) ; torrents : file, choix des fichiers ou fin du seed → `tr.Reschedule`, trackers → `tr.TrackersChanged`, réseau, connexions et pièces ou journal détaillé → `tr.RestartEngine` (moteur recréé, torrents rechargés), association → `assoc.Set` ; nouveau fichier ou niveau du journal technique → rouvert.
 
 Les valeurs **forcées** par `config.ini` sont appliquées par `settings` au démarrage, en mémoire seulement : les autres modules ne voient que des réglages, sans savoir d'où ils viennent.
 
@@ -105,9 +107,10 @@ Le journal technique remplace la sortie de Wails (`options.App.Logger`) : Wails 
 
 | Choix | Raison |
 |---|---|
-| **Go + Wails v2** | Un `.exe` unique d'environ 15 Mo, sans runtime à installer. Sous Windows, Wails n'a pas besoin de CGO, donc on compile depuis Linux sans aucune bibliothèque graphique dans l'image. La v2 est stable (la v3 n'était pas finalisée au moment du choix). |
+| **Go + Wails v2** | Un `.exe` unique d'environ 28 Mo (15 Mo avant le module torrent), sans runtime à installer. Sous Windows, Wails n'a pas besoin de CGO, donc on compile depuis Linux sans aucune bibliothèque graphique dans l'image. La v2 est stable (la v3 n'était pas finalisée au moment du choix). |
 | **WebView2** | Déjà présent sur Windows 10 et 11. Donne CSS, Canvas 2D et WebGL2 : le rendu des démos se transpose tel quel. |
 | **Frontend sans build** | Modules ES natifs : pas de Node ni de npm, rien à installer. Le JS appelle directement `window.go.*` (injecté par Wails), donc on compile avec `-skipbindings` sans générer de fichiers de liaison. |
+| **anacrolix/torrent** | Bibliothèque BitTorrent en Go pur (pas de CGO), retenue après des essais comparés à qBittorrent, avec des réglages et trois correctifs à nous (`_overlay/`). Voir [torrent.md](torrent.md). |
 | **huma pour l'API** | Spec OpenAPI 3.1 générée à partir des types Go, validation des entrées incluse ; Swagger UI embarqué (hors ligne). Voir [api.md](api.md). |
 | **Réglages dans l'appli** | Pas de `.env` de déploiement : on copie l'exe seul, tout se règle à l'écran. `config.ini` ne sert qu'au déploiement (onglet Dev) et au dépannage (valeurs forcées). `settings.json`, `downloads.json` et le profil WebView2 sont à côté de l'exe : une appli portable, qu'on efface en supprimant son dossier. Contrepartie : ce dossier doit être accessible en écriture. |
 | **Fichier d'état JSON** | Lisible, suffisant pour quelques centaines de téléchargements, écrit atomiquement (fichier temporaire + renommage). Provisoire : `settings.json`, `downloads.json` et les journaux ont vocation à passer dans une base (SQLite par exemple), `config.ini` restant le seul fichier à éditer. |

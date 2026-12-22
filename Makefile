@@ -22,7 +22,7 @@ SWAGGER  := github.com/swaggo/files/v2@v2.0.2
 # Cibles exécutées dans le conteneur dev
 DEV_TARGETS := version-check build-number build release installer portable dist icons test vet tidy fmt ui swagger-ui
 
-.PHONY: help clean i18n-check viz-check $(DEV_TARGETS)
+.PHONY: help clean i18n-check viz-check overlay $(DEV_TARGETS)
 
 help:
 	@echo "À lancer depuis WSL : le conteneur dev est utilisé s'il tourne, sinon démarré puis arrêté à la fin."
@@ -35,15 +35,16 @@ help:
 	@echo "make portable   : exe SANS devtools copié en $(PORTABLE)"
 	@echo "make dist       : installer + portable + $(DIST_DIR)/SHA256SUMS.txt (ce que publie la release GitHub)"
 	@echo "make test       : tests Go (moteur, reprise, file d'attente, API)"
+	@echo "                  build, release, test et vet appliquent les correctifs de _overlay/ (voir la cible overlay)"
 	@echo "make vet        : go vet pour Linux et pour Windows"
 	@echo "make ui         : sert frontend/ sur le port UI_DEV_PORT (interface + backend simulé, dans un navigateur) ; Ctrl+C pour arrêter"
 	@echo "make fmt        : gofmt"
 	@echo "make tidy       : go mod tidy"
 	@echo "make swagger-ui : recopie Swagger UI ($(SWAGGER)) dans internal/api/swaggerui"
-	@echo "make clean      : supprime build/bin (exe ET données d'essai qui s'y trouvent) et build/dist"
+	@echo "make clean      : supprime build/bin (exe ET données d'essai qui s'y trouvent), build/dist et build/patched"
 
 clean:
-	rm -rf $(BIN_DIR) $(DIST_DIR)
+	rm -rf $(BIN_DIR) $(DIST_DIR) build/patched
 
 # Contrôle des fichiers de langue (frontend/src/i18n) : Node dans un conteneur jetable, depuis WSL
 # (le conteneur dev n'a pas Node). Rien n'est installé.
@@ -88,15 +89,50 @@ build-number: version-check
 	sed -i 's/\("productVersion": *"\)[^"]*"/\1'"$$new"'"/' wails.json; \
 	echo "→ version $$old → $$new"
 
+# Correctifs de dépendances : seul le fichier corrigé est dans le dépôt, sous _overlay/ (« _ » :
+# dossier ignoré par go build ./... et go vet ./...). make overlay copie le module d'origine dans
+# $(PATCHED), y pose le fichier corrigé, et écrit un go.work qui remplace le module par cette copie ;
+# build, release, test et vet passent ce go.work à Go (GOWORK). go.mod ne change pas, et un go build
+# lancé à la main compile la version d'origine. (go build -overlay ne convient pas : Go refuse de
+# remplacer un fichier du cache des modules.) Chaque correctif vaut pour une version précise : si
+# go.mod en change, la compilation s'arrête jusqu'à ce qu'il soit revu.
+# _overlay/anacrolix-torrent/ reprend l'arborescence du module : un fichier y remplace celui de même
+# chemin, qui doit exister ; un fichier en *_ngblays.go est un ajout (retiré de l'overlay, il reste
+# dans build/patched jusqu'à ce qu'on vide ce dossier). Correctifs d'anacrolix/torrent :
+#   peer_protocol/ut-holepunch/ut-holepunch.go : décodeur ut_holepunch, qui coupait les pairs
+#     libtorrent et µTorrent
+#   pexconn.go : un message PEX trop rapproché (< 45 s) est ignoré au lieu de couper le pair
+#   selfaddr_ngblays.go : Client.MarkSelfAddr, notre adresse publique jamais composée
+PATCHED     := build/patched
+ANACROLIX_V := v1.66.2
+OVERLAY_SRC := _overlay/anacrolix-torrent
+GO_OVERLAY   = GOWORK=$(CURDIR)/$(PATCHED)/go.work
+
+overlay:
+	@v=$$(go list -m -f '{{.Version}}' github.com/anacrolix/torrent) || exit 1; \
+	test "$$v" = "$(ANACROLIX_V)" || { echo "_overlay/anacrolix-torrent prévu pour anacrolix/torrent $(ANACROLIX_V), go.mod demande $$v : revoir le correctif, puis ANACROLIX_V dans le Makefile"; exit 1; }; \
+	go mod download github.com/anacrolix/torrent || exit 1; \
+	src=$$(go list -m -f '{{.Dir}}' github.com/anacrolix/torrent); \
+	for f in $$(cd $(OVERLAY_SRC) && find . -type f); do \
+	  case "$$f" in *_ngblays.go) continue ;; esac; \
+	  test -f "$$src/$$f" || { echo "fichier d'origine introuvable : $$src/$$f ($(OVERLAY_SRC)/$$f)"; exit 1; }; \
+	done; \
+	mkdir -p $(PATCHED)/anacrolix-torrent; \
+	chmod -R u+w $(PATCHED)/anacrolix-torrent; \
+	cp -rf "$$src/." $(PATCHED)/anacrolix-torrent/ && chmod -R u+w $(PATCHED)/anacrolix-torrent || exit 1; \
+	cp -rf $(OVERLAY_SRC)/. $(PATCHED)/anacrolix-torrent/ || exit 1; \
+	printf 'go %s\n\nuse ../..\n\nreplace github.com/anacrolix/torrent $(ANACROLIX_V) => ./anacrolix-torrent\n' \
+	  "$$(go list -m -f '{{.GoVersion}}')" > $(PATCHED)/go.work
+
 # Exe de développement : devtools de WebView2 actives (clic droit → Inspecter : console, erreurs JS).
-build: build-number
-	wails build -platform windows/amd64 -skipbindings -trimpath -devtools -o $(APP).exe
+build: build-number overlay
+	$(GO_OVERLAY) wails build -platform windows/amd64 -skipbindings -trimpath -devtools -o $(APP).exe
 	@echo "→ $(BIN_DIR)/$(APP).exe (avec devtools)"
 
 # Exe distribué : sans devtools, sous un autre nom pour ne pas écraser celui de make build.
 # Le setup l'installe sous le nom $(APP).exe (voir EXENAME dans le .nsi).
-release: version-check
-	wails build -platform windows/amd64 -skipbindings -trimpath -o $(APP)-release.exe
+release: version-check overlay
+	$(GO_OVERLAY) wails build -platform windows/amd64 -skipbindings -trimpath -o $(APP)-release.exe
 	@echo "→ $(BIN_DIR)/$(APP)-release.exe (sans devtools)"
 
 # Installateur Windows : packaging/windows/ngblays-downloader.nsi (installation par utilisateur, mise à jour par-dessus).
@@ -129,12 +165,12 @@ dist: installer portable
 icons:
 	go run ./tools/appicon
 
-test:
-	go test ./internal/...
+test: overlay
+	$(GO_OVERLAY) go test ./internal/...
 
-vet:
-	go vet ./internal/...
-	GOOS=windows go vet -tags desktop,production ./...
+vet: overlay
+	$(GO_OVERLAY) go vet ./internal/...
+	$(GO_OVERLAY) GOOS=windows go vet -tags desktop,production ./...
 
 tidy:
 	go mod tidy

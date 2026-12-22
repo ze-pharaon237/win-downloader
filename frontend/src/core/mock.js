@@ -6,6 +6,7 @@
 //   - un lien contenant « expire » meurt au milieu du téléchargement : tester « Nouveau lien ».
 import { rand } from './util.js';
 import { customFrom } from './theme.js';
+import { torrentsMock } from './mock-torrents.js';
 
 const MIN_SPLIT = 4e6, KEY_S = 'ngblays-downloader.mock.settings', KEY_L = 'ngblays-downloader.mock.downloads';
 
@@ -16,7 +17,7 @@ function parseSize(url) {
 }
 
 const initialSettings = () => ({
-  ui: { lang: 'auto', visualizer: 'bytemap', theme: 'braise', custom: customFrom('braise'), reduceMotion: false, connPanel: true, sidePanel: true,
+  ui: { lang: 'auto', visualizer: 'bytemap', theme: 'braise', custom: customFrom('braise'), reduceMotion: false, connPanel: true, sidePanel: true, layouts: {}, tables: {},
     glass: { enabled: false, effect: 'acrylic', opacity: 72, grain: true, rim: true, panels: true } },
   downloads: { dir: 'C:\\Users\\vous\\Downloads', tempDir: '', connections: 8, parts: 16, maxActive: 3, stateFile: 'C:\\Outils\\ngblays-downloader\\downloads.json',
     bufferKiB: 1024, syncMiB: 256, syncDelaySec: 5, checkEverySec: 60, limitOn: false, limitMBps: 20,
@@ -27,7 +28,12 @@ const initialSettings = () => ({
     exists: { app: true, system: false }, missing: { app: true, system: false }, doubtful: { app: true, system: false },
     queueDone: { app: false, system: false }, apiError: { app: true, system: false } } },
   api: { enabled: true, addr: '127.0.0.1:8787', token: 'simulation-0123456789abcdef', docs: true },
-  dev: { testFile: true, logFile: 'C:\\Outils\\ngblays-downloader\\logs\\ngblays-downloader.log', logLevel: 'info' },
+  torrents: { dir: 'C:\\Users\\vous\\Downloads\\Torrents', maxActive: 3, askFiles: true, upLimitOn: false, upLimitKiB: 1024,
+    seedUntil: 'ratio', seedRatio: 1, trackers: [], trackerLists: [],
+    net: { port: 42069, upnp: true, utp: true, dht: true, pex: true, lsd: false, encryption: 'prefer' },
+    tuning: { conns: 150, pipeMiB: 512, dialRate: 30, halfOpen: 150, halfOpenTotal: 300, dialTimeoutSec: 7,
+      retry: true, retryDelaySec: 60, retryMaxFails: 3, lowReserve: 50 } },
+  dev: { testFile: true, logFile: 'C:\\Outils\\ngblays-downloader\\logs\\ngblays-downloader.log', logLevel: 'info', torrentJournal: false },
 });
 
 // Journal simulé (même format que le backend) et notifications simulées.
@@ -42,9 +48,9 @@ function jlog(d, l, c, m) {
   const a = logs.get(d.id); a.push(e); if (a.length > 1000) a.shift();
   mockEmit('downloader:log', { entries: { [d.id]: [e] } });
 }
-function note(kind, d, title, body) {
+function note(kind, d, title, body, tab) {
   const ev = mockSettings?.notify?.events?.[kind];
-  if (ev?.app) mockEmit('notify:show', { kind, id: d?.id, title, body, duration: mockSettings.notify.durationSec,
+  if (ev?.app) mockEmit('notify:show', { kind, id: d?.id, tab, title, body, duration: mockSettings.notify.durationSec,
     level: { done: 'ok', queueDone: 'ok', error: 'error', linkDead: 'error', apiError: 'error' }[kind] || 'warn' });
 }
 
@@ -144,15 +150,63 @@ function snapshot(d) {
   };
 }
 
+// Listes de trackers lues sur des pages (Réglages → Torrents) : une adresse contenant « erreur » échoue.
+function trackerListsMock(emit) {
+  const st = new Map(); // adresse → état
+  const addrs = () => mockSettings?.torrents?.trackerLists || [];
+  const get = () => {
+    const seen = new Set();
+    const lists = addrs().map(url => structuredClone(st.get(url) || { url, trackers: [], busy: false }));
+    lists.forEach(l => l.trackers.forEach(x => seen.add(x.toLowerCase())));
+    return { lists, total: seen.size };
+  };
+  const pub = () => emit('torrent:trackerlists', get());
+  async function refresh(url) {
+    const l = st.get(url) || { url, trackers: [] };
+    st.set(url, l);
+    if (l.busy) throw new Error('lecture déjà en cours');
+    l.busy = true; pub();
+    await new Promise(r => setTimeout(r, 900));
+    const now = new Date().toISOString();
+    Object.assign(l, { busy: false, triedAt: now });
+    if (/erreur/.test(url)) { l.error = 'réponse 404 Not Found'; pub(); throw new Error(`${url} : ${l.error}`); }
+    const n = 20 + url.length % 30;
+    Object.assign(l, { error: '', fetchedAt: now, trackers: Array.from({ length: n }, (_, i) => `udp://tracker${i + 1}.example.org:${1337 + i}/announce`) });
+    pub();
+  }
+  return {
+    trackerLists: async () => get(),
+    refreshTrackerLists: async () => {
+      if (!addrs().length) throw new Error('aucune adresse de liste de trackers');
+      const errs = (await Promise.allSettled(addrs().map(refresh))).filter(r => r.status === 'rejected').map(r => r.reason.message);
+      if (errs.length) throw new Error(errs.join(' ; '));
+      return get();
+    },
+    // réglages changés : lire les nouvelles adresses, oublier les anciennes
+    changed() {
+      for (const u of st.keys()) if (!addrs().includes(u)) st.delete(u);
+      pub();
+      for (const u of addrs()) if (!st.has(u)) refresh(u).catch(() => { });
+    },
+  };
+}
+
 export function createMock() {
   const listeners = new Map();
   let settings = JSON.parse(localStorage.getItem(KEY_S) || 'null');
   if (!settings?.journal) settings = initialSettings(); // ancien format : on repart des valeurs initiales
   if (!settings.ui.glass) settings.ui.glass = initialSettings().ui.glass;
   if (!settings.ui.lang) settings.ui.lang = 'auto';
+  if (!settings.ui.layouts) settings.ui.layouts = {};
+  if (!settings.ui.tables) settings.ui.tables = {};
   if (!settings.system) settings.system = initialSettings().system;
   if (!settings.downloads.limitMBps) Object.assign(settings.downloads, { limitOn: false, limitMBps: 20 });
   if (!settings.downloads.userAgent) settings.downloads.userAgent = initialSettings().downloads.userAgent;
+  if (!settings.torrents) settings.torrents = initialSettings().torrents;
+  if (!settings.torrents.trackerLists) { // une seule liste dans l'ancienne version
+    settings.torrents.trackerLists = settings.torrents.trackersURL ? [settings.torrents.trackersURL] : [];
+    delete settings.torrents.trackersURL;
+  }
   mockSettings = settings;
   // liste conservée : recharger la page simule une fermeture de l'appli
   const list = (JSON.parse(localStorage.getItem(KEY_L) || '[]')).map(d => {
@@ -185,25 +239,34 @@ export function createMock() {
     if ((saveT += dt) > 1) { saveT = 0; save(); }
   }, 100);
 
+  const torrents = torrentsMock(emit, () => mockSettings, (kind, id, title, body) => note(kind, { id }, title, body, 'torrents'), trackerListsMock(emit));
   const find = id => { const d = list.find(x => x.id === id); if (!d) throw new Error('téléchargement inconnu'); return d; };
   const changed = () => { save(); emit('downloader:snapshot', { downloads: snaps() }); };
   const api = {
     mock: true,
     info: async () => ({ version: 'simulation', settingsPath: 'C:\\Outils\\ngblays-downloader\\settings.json', configPath: 'C:\\Outils\\ngblays-downloader\\config.ini', appDir: 'C:\\Outils\\ngblays-downloader',
       devTab: true, forced: [], backdrop: false,
+      modules: ['settings', 'notify', 'downloader', 'torrents', 'power', 'icons'],
       api: { running: settings.api.enabled, addr: settings.api.addr, docs: settings.api.docs } }),
     pickFolder: async (title, cur) => prompt(title + ' (simulation)', cur || '') || '',
     pickFile: async (title, cur) => prompt(title + ' (simulation)', cur || '') || '',
+    pickOpenFile: async title => prompt(title + ' (simulation)', 'C:\\Users\\vous\\Downloads\\ubuntu.torrent') || '',
     cleanupNotifications: async () => 0,
+    // simulation : .torrent pour l'appli dès que le réglage est actif, magnet: gardé par une autre application
+    assocStatus: async () => ({ supported: true, torrent: !!settings.torrents?.associate, magnet: false }),
+    openDefaultApps: async () => console.info('simulation : Paramètres → Applications par défaut'),
     copy: text => navigator.clipboard?.writeText(text),
     openURL: url => window.open(url, '_blank'),
     settings: {
       get: async () => structuredClone(settings),
       update: async s => {
+        const listsChanged = JSON.stringify(s.torrents?.trackerLists) !== JSON.stringify(settings.torrents?.trackerLists);
         settings = structuredClone(s); mockSettings = settings; localStorage.setItem(KEY_S, JSON.stringify(settings));
         emit('settings:changed', structuredClone(settings));
         emit('api:status', { running: settings.api.enabled, addr: settings.api.addr, docs: settings.api.docs });
-        schedule(); return settings;
+        schedule();
+        if (listsChanged) torrents.changed();
+        return settings;
       },
       defaults: async () => ({ ...initialSettings(), api: { ...initialSettings().api, token: '' } }),
       newToken: async () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('').slice(0, 32),
@@ -258,6 +321,7 @@ export function createMock() {
     },
     on: (ev, cb) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(cb); },
     icons: { ext: async () => '', file: async () => '', thumb: async () => '' },
+    torrents,
     win: { minimise() { }, toggleMaximise() { }, quit() { }, theme() { }, openAppDir: async () => { } },
   };
   return api;

@@ -22,6 +22,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,6 +41,7 @@ const EventChanged = "settings:changed"
 type Settings struct {
 	UI        UI        `json:"ui"`
 	Downloads Downloads `json:"downloads"`
+	Torrents  Torrents  `json:"torrents"`
 	System    System    `json:"system"`
 	Journal   Journal   `json:"journal"`
 	Notify    Notify    `json:"notify"`
@@ -48,14 +50,80 @@ type Settings struct {
 }
 
 type UI struct {
-	Lang         string      `json:"lang" doc:"Langue de l'interface : auto (celle de Windows) ou identifiant d'un fichier de frontend/src/i18n (fr, en…)"`
-	Visualizer   string      `json:"visualizer" doc:"Identifiant du visualiseur (frontend/src/visualizers)"`
-	Theme        string      `json:"theme" doc:"Identifiant du thème (frontend/src/themes), ou custom pour les couleurs de « custom »"`
-	Custom       CustomTheme `json:"custom" doc:"Couleurs du thème personnalisé"`
-	ReduceMotion bool        `json:"reduceMotion" doc:"Moins de particules, pas d'éclat final"`
-	ConnPanel    bool        `json:"connPanel" doc:"Panneau des débits par connexion (colonne de droite)"`
-	SidePanel    bool        `json:"sidePanel" doc:"Colonne de droite ouverte (bouton à côté des chiffres)"`
-	Glass        Glass       `json:"glass" doc:"Transparence de la fenêtre, indépendante du thème"`
+	Lang         string            `json:"lang" doc:"Langue de l'interface : auto (celle de Windows) ou identifiant d'un fichier de frontend/src/i18n (fr, en…)"`
+	Visualizer   string            `json:"visualizer" doc:"Identifiant du visualiseur (frontend/src/visualizers)"`
+	Theme        string            `json:"theme" doc:"Identifiant du thème (frontend/src/themes), ou custom pour les couleurs de « custom »"`
+	Custom       CustomTheme       `json:"custom" doc:"Couleurs du thème personnalisé"`
+	ReduceMotion bool              `json:"reduceMotion" doc:"Moins de particules, pas d'éclat final"`
+	ConnPanel    bool              `json:"connPanel" doc:"Panneau des débits par connexion (colonne de droite)"`
+	SidePanel    bool              `json:"sidePanel" doc:"Colonne de droite ouverte (bouton à côté des chiffres)"`
+	Glass        Glass             `json:"glass" doc:"Transparence de la fenêtre, indépendante du thème"`
+	Layouts      map[string]Layout `json:"layouts" doc:"Disposition des panneaux, par onglet (torrents…) ; un onglet absent garde la disposition par défaut"`
+	Tables       map[string]Table  `json:"tables" doc:"Colonnes des tableaux (torrents-list, torrents-peers…) ; un tableau absent garde ses colonnes par défaut"`
+}
+
+// Table : colonnes d'un tableau choisies à l'écran (frontend/src/core/table.js). Les identifiants sont
+// ceux de l'interface : une colonne inconnue est ignorée, une colonne absente garde son réglage par défaut.
+type Table struct {
+	Cols   map[string]bool `json:"cols" doc:"Colonne affichée (true) ou masquée (false)"`
+	Order  []string        `json:"order,omitempty" maxItems:"64" doc:"Ordre des colonnes (glisser un en-tête) ; vide : ordre par défaut"`
+	Widths map[string]int  `json:"widths" doc:"Largeur choisie en pixels (20 à 2000) ; absente : largeur par défaut"`
+}
+
+func (t Table) validate() error {
+	var errs []error
+	bad := func(f string, a ...any) { errs = append(errs, fmt.Errorf(f, a...)) }
+	if len(t.Cols) > 64 || len(t.Widths) > 64 || len(t.Order) > 64 {
+		bad("64 colonnes au plus")
+	}
+	seen := map[string]bool{}
+	for _, c := range t.Order {
+		if !columnID.MatchString(c) {
+			bad("ordre : identifiant de colonne invalide %q", c)
+		} else if seen[c] {
+			bad("ordre : colonne %q présente deux fois", c)
+		}
+		seen[c] = true
+	}
+	for c := range t.Cols {
+		if !columnID.MatchString(c) {
+			bad("identifiant de colonne invalide %q", c)
+		}
+	}
+	for c, w := range t.Widths {
+		if !columnID.MatchString(c) {
+			bad("identifiant de colonne invalide %q", c)
+		} else if w < 20 || w > 2000 {
+			bad("colonne %q : largeur entre 20 et 2000 px (%d)", c, w)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Layout : panneaux d'un onglet répartis dans des zones à onglets (frontend/src/core/layout.js) :
+// colonne de gauche (haut, bas), centre, colonne de droite (haut, bas), bas. Les identifiants des
+// panneaux sont ceux de l'interface : un panneau inconnu est ignoré, un panneau absent retourne dans
+// sa zone par défaut. V = 2 ; une disposition sans V (ancienne, 3 zones) est convertie par l'interface.
+type Layout struct {
+	V         int        `json:"v,omitempty" minimum:"0" maximum:"2" doc:"Version de la disposition (2) ; 0 = ancienne (gauche, droite, bas)"`
+	Left      LayoutZone `json:"left" doc:"Colonne de gauche, en haut (ancienne version : zone principale)"`
+	LeftB     LayoutZone `json:"leftB" doc:"Colonne de gauche, en bas"`
+	Center    LayoutZone `json:"center" doc:"Centre"`
+	Right     LayoutZone `json:"right" doc:"Colonne de droite, en haut"`
+	RightB    LayoutZone `json:"rightB" doc:"Colonne de droite, en bas"`
+	Bottom    LayoutZone `json:"bottom" doc:"Zone du bas"`
+	LeftW     float64    `json:"leftW" minimum:"0" maximum:"0.9" doc:"Part de la largeur prise par la colonne de gauche ; 0 = par défaut"`
+	RightW    float64    `json:"rightW" minimum:"0" maximum:"0.9" doc:"Part de la largeur prise par la colonne de droite ; 0 = par défaut"`
+	BottomH   float64    `json:"bottomH" minimum:"0" maximum:"0.9" doc:"Part de la hauteur prise par la zone du bas ; 0 = par défaut"`
+	LeftH     float64    `json:"leftH" minimum:"0" maximum:"0.9" doc:"Part de la colonne de gauche prise par sa zone du haut ; 0 = par défaut"`
+	RightH    float64    `json:"rightH" minimum:"0" maximum:"0.9" doc:"Part de la colonne de droite prise par sa zone du haut ; 0 = par défaut"`
+	LeftFull  bool       `json:"leftFull" doc:"Colonne de gauche jusqu'en bas (sinon elle s'arrête au-dessus de la zone du bas)"`
+	RightFull bool       `json:"rightFull" doc:"Colonne de droite jusqu'en bas"`
+}
+
+type LayoutZone struct {
+	Panes  []string `json:"panes" maxItems:"16" doc:"Panneaux de la zone, dans l'ordre des onglets"`
+	Active string   `json:"active" doc:"Panneau affiché ; vide = le premier"`
 }
 
 // Glass : effet de transparence de la fenêtre (matériaux Windows 11 + réglages de l'interface).
@@ -90,6 +158,85 @@ type Downloads struct {
 	LimitOn      bool   `json:"limitOn" doc:"Plafond de débit global activé (bouton à côté des chiffres)"`
 	LimitMBps    int    `json:"limitMBps" minimum:"1" maximum:"10000" doc:"Plafond de débit global, toutes connexions confondues (Mo/s). Gardé quand le plafond est désactivé"`
 	UserAgent    string `json:"userAgent" maxLength:"512" doc:"En-tête User-Agent envoyé aux serveurs ; celui d'un navigateur évite les refus (403) de certains hébergeurs"`
+}
+
+// Torrents : module torrent (onglet Torrents), indépendant du downloader HTTP.
+type Torrents struct {
+	Dir       string `json:"dir" doc:"Dossier des torrents (chemin absolu), distinct de celui des téléchargements"`
+	MaxActive int    `json:"maxActive" minimum:"1" maximum:"16" doc:"Torrents en téléchargement en même temps ; les suivants attendent dans la file (le seed ne compte pas)"`
+	AskFiles  bool   `json:"askFiles" doc:"Choisir les fichiers d'un torrent avant de lancer son téléchargement"`
+	Associate bool   `json:"associate" doc:"Ouvrir les fichiers .torrent et les liens magnet: avec l'appli (registre HKCU\\Software\\Classes, sans droits administrateur). Si une autre application a été choisie dans Windows, la changer dans Paramètres → Applications par défaut"`
+
+	UpLimitOn  bool    `json:"upLimitOn" doc:"Plafond d'envoi activé (sans plafond : envoi illimité)"`
+	UpLimitKiB int     `json:"upLimitKiB" minimum:"10" maximum:"1000000" doc:"Plafond d'envoi, tous torrents confondus (Kio/s). Gardé quand le plafond est désactivé"`
+	SeedUntil  string  `json:"seedUntil" enum:"done,ratio,always" doc:"Fin du seed : done = dès la fin du téléchargement ; ratio = quand envoyé / taille atteint seedRatio ; always = jamais"`
+	SeedRatio  float64 `json:"seedRatio" minimum:"0.1" maximum:"100" doc:"Ratio d'arrêt du seed (seedUntil = ratio)"`
+
+	Trackers     []string `json:"trackers" maxItems:"500" doc:"Trackers ajoutés à chaque torrent public (udp://, http://, https://, wss://)"`
+	TrackerLists []string `json:"trackerLists" maxItems:"20" doc:"Pages (http ou https) qui listent des trackers, relues chaque jour ; leurs trackers sont ajoutés à chaque torrent public"`
+
+	Net    TorrentNet    `json:"net" doc:"Réseau : un changement redémarre le moteur torrent"`
+	Tuning TorrentTuning `json:"tuning" doc:"Connexions et pièces : valeurs par défaut validées par les essais"`
+}
+
+// TorrentNet : réglages fixés à la création du client anacrolix (un changement le recrée).
+type TorrentNet struct {
+	Port       int    `json:"port" minimum:"1024" maximum:"65535" doc:"Port d'écoute TCP et UDP, tiré au hasard au premier lancement"`
+	UPnP       bool   `json:"upnp" doc:"Ouvrir le port sur la box (UPnP / NAT-PMP)"`
+	UTP        bool   `json:"utp" doc:"uTP (BitTorrent sur UDP) en plus du TCP"`
+	DHT        bool   `json:"dht" doc:"DHT : trouver des pairs sans tracker"`
+	PEX        bool   `json:"pex" doc:"PEX : les pairs s'échangent leurs listes de pairs"`
+	LSD        bool   `json:"lsd" doc:"Découverte des pairs du réseau local"`
+	Encryption string `json:"encryption" enum:"prefer,require,off" doc:"Chiffrement : prefer = préféré, require = exigé (moins de pairs), off = jamais"`
+}
+
+// TorrentTuning : réglages fins validés par les essais de décembre 2026. Les délais et la réserve de la
+// relance des pairs sont dans peerBook (internal/torrent/peers.go).
+type TorrentTuning struct {
+	Conns          int  `json:"conns" minimum:"10" maximum:"500" doc:"Connexions établies par torrent"`
+	PipeMiB        int  `json:"pipeMiB" enum:"64,128,256,512,1024,0" doc:"Pièces en cours : données demandées et pas encore vérifiées, tous torrents confondus (Mio ; 0 = illimité)"`
+	DialRate       int  `json:"dialRate" minimum:"1" maximum:"200" doc:"Tentatives de connexion par seconde"`
+	HalfOpen       int  `json:"halfOpen" minimum:"5" maximum:"500" doc:"Connexions en cours d'ouverture par torrent"`
+	HalfOpenTotal  int  `json:"halfOpenTotal" minimum:"10" maximum:"1000" doc:"Connexions en cours d'ouverture, tous torrents confondus"`
+	DialTimeoutSec int  `json:"dialTimeoutSec" minimum:"3" maximum:"60" doc:"Abandon d'un pair qui ne répond pas (secondes)"`
+	Retry          bool `json:"retry" doc:"Relancer les pairs perdus et forcer une annonce quand la réserve baisse"`
+	RetryDelaySec  int  `json:"retryDelaySec" minimum:"10" maximum:"600" doc:"Délai avant de réessayer un pair, multiplié par son nombre d'échecs (secondes)"`
+	RetryMaxFails  int  `json:"retryMaxFails" minimum:"1" maximum:"10" doc:"Pair oublié après ce nombre d'échecs de suite"`
+	LowReserve     int  `json:"lowReserve" minimum:"0" maximum:"1000" doc:"Réserve de pairs sous laquelle une annonce aux trackers est forcée (au plus toutes les 2 min ; 0 = jamais)"`
+}
+
+// DefaultTuning : valeurs validées par les essais (connexions rapides proches de libtorrent,
+// 512 Mio de pièces en cours, relance des pairs).
+var DefaultTuning = TorrentTuning{Conns: 150, PipeMiB: 512, DialRate: 30, HalfOpen: 150, HalfOpenTotal: 300,
+	DialTimeoutSec: 7, Retry: true, RetryDelaySec: 60, RetryMaxFails: 3, LowReserve: 50}
+
+// trackerSchemes : schémas acceptés pour un tracker.
+var trackerSchemes = []string{"udp", "http", "https", "wss"}
+
+// ValidTracker : adresse de tracker utilisable (schéma connu, hôte présent, une seule ligne).
+func ValidTracker(s string) bool {
+	if s == "" || len(s) > 512 || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && slices.Contains(trackerSchemes, strings.ToLower(u.Scheme)) && u.Host != ""
+}
+
+// ValidListURL : adresse d'une page de trackers (http ou https, hôte présent, une seule ligne).
+func ValidListURL(s string) bool {
+	if s == "" || len(s) > 2048 || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	p, err := url.Parse(s)
+	return err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != ""
+}
+
+// randomPort : port d'écoute tiré au premier lancement, hors des ports courants (< 10000) et des
+// ports éphémères de Windows (49152 et plus).
+func randomPort() int {
+	var b [2]byte
+	rand.Read(b[:])
+	return 10000 + (int(b[0])<<8|int(b[1]))%39000
 }
 
 // DefaultUserAgent : celui de Chrome sous Windows. Certains hébergeurs (souvent derrière
@@ -139,6 +286,8 @@ type Dev struct {
 	TestFile bool   `json:"testFile" doc:"Publie /dev/testfile, fichier virtuel lent et instable pour les essais"`
 	LogFile  string `json:"logFile" doc:"Journal technique (Wails + backend)"`
 	LogLevel string `json:"logLevel" enum:"error,warn,info,debug,trace" doc:"Niveau du journal technique"`
+	// Journal détaillé du moteur torrent (internal/torrent/engjournal.go) : lourd. Le changer recrée le moteur.
+	TorrentJournal bool `json:"torrentJournal" doc:"Journal détaillé des torrents (pairs, coupures, état interne d'anacrolix), pour analyser le débit ; dans torrents\\journaux à côté de l'exe"`
 }
 
 // Palette des connexions par défaut : 16 teintes bien distinctes (pas de dégradé bleu-violet).
@@ -175,13 +324,17 @@ func Initial(settingsPath string) Settings {
 	home, _ := os.UserHomeDir()
 	base := filepath.Dir(settingsPath)
 	return Settings{
-		UI: UI{Lang: "auto", Visualizer: "bytemap", Theme: "braise", ConnPanel: true, SidePanel: true,
+		UI: UI{Lang: "auto", Visualizer: "bytemap", Theme: "braise", ConnPanel: true, SidePanel: true, Layouts: map[string]Layout{}, Tables: map[string]Table{},
 			Glass:  Glass{Effect: "acrylic", Opacity: 72, Grain: true, Rim: true, Panels: true},
 			Custom: CustomTheme{Bg: "#0b0908", Accent: "#ffb347", Ok: "#3ddc97", Err: "#ff5a4e", Palette: slices.Clone(DefaultPalette)}},
 		Downloads: Downloads{Dir: filepath.Join(home, "Downloads"), Connections: 8, Parts: 16, MaxActive: 3,
 			StateFile: filepath.Join(base, "downloads.json"),
 			BufferKiB: 1024, SyncMiB: 256, SyncDelaySec: 5, CheckEvery: 60, LimitMBps: 20,
 			UserAgent: DefaultUserAgent},
+		Torrents: Torrents{Dir: filepath.Join(home, "Downloads", "Torrents"), MaxActive: 3, AskFiles: true,
+			UpLimitKiB: 1024, SeedUntil: "ratio", SeedRatio: 1, Trackers: []string{}, TrackerLists: []string{},
+			Net:    TorrentNet{Port: randomPort(), UPnP: true, UTP: true, DHT: true, PEX: true, Encryption: "prefer"},
+			Tuning: DefaultTuning},
 		System:  System{Tray: true, StartHidden: true, ResumeOnStart: true, PreventSleep: true},
 		Journal: Journal{Enabled: true, Level: "info", Dir: filepath.Join(base, "logs", "telechargements")},
 		Notify: Notify{DurationSec: 6, Events: map[string]NotifyEvent{
@@ -202,6 +355,8 @@ func NewToken() string {
 var (
 	hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 	moduleID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`) // visualiseurs et thèmes : déclarés côté interface
+	// colonnes des tableaux (core/table.js) : identifiants de l'interface, en camelCase (avgDown, lastActive…)
+	columnID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 )
 
 func (s Settings) validate() error {
@@ -223,6 +378,27 @@ func (s Settings) validate() error {
 		bad("transparence : effet acrylic, mica, tabbed ou clear (%q)", g.Effect)
 	} else if g.Opacity < 10 || g.Opacity > 100 {
 		bad("transparence : opacité entre 10 et 100 %% (%d)", g.Opacity)
+	}
+	if len(s.UI.Layouts) > 16 {
+		bad("dispositions : 16 onglets au plus (%d)", len(s.UI.Layouts))
+	}
+	if len(s.UI.Tables) > 32 {
+		bad("tableaux : 32 au plus (%d)", len(s.UI.Tables))
+	}
+	for id, tb := range s.UI.Tables {
+		if !moduleID.MatchString(id) {
+			bad("tableau : identifiant invalide %q", id)
+		} else if err := tb.validate(); err != nil {
+			bad("tableau %q : %v", id, err)
+		}
+	}
+	for view, l := range s.UI.Layouts {
+		if err := l.validate(); err != nil {
+			bad("disposition de %q : %v", view, err)
+		}
+		if !moduleID.MatchString(view) {
+			bad("disposition : identifiant d'onglet invalide %q", view)
+		}
 	}
 	c := s.UI.Custom
 	for name, v := range map[string]string{"fond": c.Bg, "accent": c.Accent, "succès": c.Ok, "erreur": c.Err} {
@@ -272,6 +448,9 @@ func (s Settings) validate() error {
 	if d.LimitMBps < 1 || d.LimitMBps > 10000 {
 		bad("plafond de débit : entre 1 et 10000 Mo/s (%d)", d.LimitMBps)
 	}
+	if err := s.Torrents.validate(); err != nil {
+		errs = append(errs, err)
+	}
 	j := s.Journal
 	if !slices.Contains([]string{"error", "warn", "info", "debug"}, j.Level) {
 		bad("journal : niveau error, warn, info ou debug (%q)", j.Level)
@@ -307,10 +486,139 @@ func (s Settings) validate() error {
 	return errors.Join(errs...)
 }
 
+func (r Torrents) validate() error {
+	var errs []error
+	bad := func(f string, a ...any) { errs = append(errs, fmt.Errorf("torrents : "+f, a...)) }
+	if !filepath.IsAbs(r.Dir) {
+		bad("dossier : chemin absolu attendu (%q)", r.Dir)
+	}
+	if r.MaxActive < 1 || r.MaxActive > 16 {
+		bad("téléchargements simultanés : entre 1 et 16 (%d)", r.MaxActive)
+	}
+	if r.UpLimitKiB < 10 || r.UpLimitKiB > 1000000 {
+		bad("plafond d'envoi : entre 10 et 1000000 Kio/s (%d)", r.UpLimitKiB)
+	}
+	if !slices.Contains([]string{"done", "ratio", "always"}, r.SeedUntil) {
+		bad("fin du seed : done, ratio ou always (%q)", r.SeedUntil)
+	}
+	if r.SeedRatio < 0.1 || r.SeedRatio > 100 {
+		bad("ratio du seed : entre 0,1 et 100 (%g)", r.SeedRatio)
+	}
+	if len(r.Trackers) > 500 {
+		bad("trackers : 500 au plus (%d)", len(r.Trackers))
+	}
+	for _, t := range r.Trackers {
+		if !ValidTracker(t) {
+			bad("tracker invalide : %q (udp://, http://, https:// ou wss:// attendu)", t)
+		}
+	}
+	if len(r.TrackerLists) > 20 {
+		bad("listes de trackers : 20 au plus (%d)", len(r.TrackerLists))
+	}
+	for i, u := range r.TrackerLists {
+		if !ValidListURL(u) {
+			bad("liste de trackers : adresse http:// ou https:// attendue (%q)", u)
+		} else if slices.Contains(r.TrackerLists[:i], u) {
+			bad("liste de trackers en double : %q", u)
+		}
+	}
+	n := r.Net
+	if n.Port < 1024 || n.Port > 65535 {
+		bad("port : entre 1024 et 65535 (%d)", n.Port)
+	}
+	if !slices.Contains([]string{"prefer", "require", "off"}, n.Encryption) {
+		bad("chiffrement : prefer, require ou off (%q)", n.Encryption)
+	}
+	u := r.Tuning
+	for _, c := range []struct {
+		name      string
+		v, lo, hi int
+	}{
+		{"connexions par torrent", u.Conns, 10, 500},
+		{"tentatives par seconde", u.DialRate, 1, 200},
+		{"ouvertures par torrent", u.HalfOpen, 5, 500},
+		{"ouvertures au total", u.HalfOpenTotal, 10, 1000},
+		{"délai de réponse d'un pair", u.DialTimeoutSec, 3, 60},
+		{"délai de relance", u.RetryDelaySec, 10, 600},
+		{"échecs avant oubli", u.RetryMaxFails, 1, 10},
+		{"réserve minimale", u.LowReserve, 0, 1000},
+	} {
+		if c.v < c.lo || c.v > c.hi {
+			bad("%s : entre %d et %d (%d)", c.name, c.lo, c.hi, c.v)
+		}
+	}
+	if !slices.Contains([]int{64, 128, 256, 512, 1024, 0}, u.PipeMiB) {
+		bad("pièces en cours : 64, 128, 256, 512, 1024 Mio ou 0 = illimité (%d)", u.PipeMiB)
+	}
+	return errors.Join(errs...)
+}
+
+func (l Layout) validate() error {
+	var errs []error
+	bad := func(f string, a ...any) { errs = append(errs, fmt.Errorf(f, a...)) }
+	seen := map[string]bool{}
+	for _, z := range []struct {
+		name string
+		z    LayoutZone
+	}{{"gauche", l.Left}, {"gauche (bas)", l.LeftB}, {"centre", l.Center}, {"droite", l.Right}, {"droite (bas)", l.RightB}, {"bas", l.Bottom}} {
+		if len(z.z.Panes) > 16 {
+			bad("zone %s : 16 panneaux au plus", z.name)
+		}
+		for _, p := range z.z.Panes {
+			if !moduleID.MatchString(p) {
+				bad("zone %s : identifiant de panneau invalide %q", z.name, p)
+			} else if seen[p] {
+				bad("panneau %q présent deux fois", p)
+			}
+			seen[p] = true
+		}
+		if z.z.Active != "" && !slices.Contains(z.z.Panes, z.z.Active) {
+			bad("zone %s : panneau affiché %q absent de la zone", z.name, z.z.Active)
+		}
+	}
+	if l.V != 0 && l.V != 2 {
+		bad("version %d inconnue", l.V)
+	}
+	// les largeurs de colonne descendent à 0,05 (les colonnes se rétrécissent quand l'autre grandit)
+	for name, v := range map[string]float64{"largeur de gauche": l.LeftW, "largeur de droite": l.RightW} {
+		if v != 0 && (v < 0.05 || v > 0.9) {
+			bad("%s : 0 ou entre 0,05 et 0,9 (%g)", name, v)
+		}
+	}
+	for name, v := range map[string]float64{"hauteur du bas": l.BottomH, "partage de gauche": l.LeftH, "partage de droite": l.RightH} {
+		if v != 0 && (v < 0.1 || v > 0.9) {
+			bad("%s : 0 ou entre 0,1 et 0,9 (%g)", name, v)
+		}
+	}
+	if l.LeftW+l.RightW > 0.95 {
+		bad("colonnes de gauche et de droite : %g de la largeur ensemble, 0,95 au plus", l.LeftW+l.RightW)
+	}
+	return errors.Join(errs...)
+}
+
 // clone copie les parties partagées (tableau, map) : l'appelant peut modifier sa copie.
 func (s Settings) clone() Settings {
 	s.UI.Custom.Palette = slices.Clone(s.UI.Custom.Palette)
 	s.Notify.Events = maps.Clone(s.Notify.Events)
+	s.Torrents.Trackers = slices.Clone(s.Torrents.Trackers)
+	s.Torrents.TrackerLists = slices.Clone(s.Torrents.TrackerLists)
+	if s.UI.Layouts != nil {
+		ls := make(map[string]Layout, len(s.UI.Layouts))
+		for k, l := range s.UI.Layouts {
+			for _, z := range []*LayoutZone{&l.Left, &l.LeftB, &l.Center, &l.Right, &l.RightB, &l.Bottom} {
+				z.Panes = slices.Clone(z.Panes)
+			}
+			ls[k] = l
+		}
+		s.UI.Layouts = ls
+	}
+	if s.UI.Tables != nil {
+		ts := make(map[string]Table, len(s.UI.Tables))
+		for k, tb := range s.UI.Tables {
+			ts[k] = Table{Cols: maps.Clone(tb.Cols), Order: slices.Clone(tb.Order), Widths: maps.Clone(tb.Widths)}
+		}
+		s.UI.Tables = ts
+	}
 	return s
 }
 
@@ -342,6 +650,7 @@ func Open(path string, force map[string]string) (*Module, error) {
 		if err := json.Unmarshal(b, &s); err != nil { // part de l'état initial : les nouveaux champs ont une valeur
 			return nil, fmt.Errorf("%s illisible : %w\n\nCorrige-le ou supprime-le (il sera recréé).", path, err)
 		}
+		migrate(b, &s)
 		for k := range s.Notify.Events { // événements d'une ancienne version
 			if !slices.Contains(NotifyKinds, k) {
 				delete(s.Notify.Events, k)
@@ -411,6 +720,18 @@ func (m *Module) Update(s Settings) (Settings, error) {
 	if s.Notify.Events == nil {
 		s.Notify.Events = map[string]NotifyEvent{}
 	}
+	if s.Torrents.Trackers == nil {
+		s.Torrents.Trackers = []string{}
+	}
+	if s.Torrents.TrackerLists == nil {
+		s.Torrents.TrackerLists = []string{}
+	}
+	if s.UI.Layouts == nil {
+		s.UI.Layouts = map[string]Layout{}
+	}
+	if s.UI.Tables == nil {
+		s.UI.Tables = map[string]Table{}
+	}
 	if err := s.validate(); err != nil {
 		return old, err
 	}
@@ -473,4 +794,19 @@ func (s *Service) Defaults() Settings {
 	d := Initial(s.m.path)
 	d.API.Token = ""
 	return d
+}
+
+// migrate reprend les réglages d'une ancienne version qui ont changé de forme.
+func migrate(b []byte, s *Settings) {
+	var old struct {
+		Torrents struct {
+			TrackersURL string `json:"trackersURL"` // une seule liste de trackers, devenue trackerLists
+		} `json:"torrents"`
+	}
+	if json.Unmarshal(b, &old) == nil && old.Torrents.TrackersURL != "" && len(s.Torrents.TrackerLists) == 0 {
+		s.Torrents.TrackerLists = []string{old.Torrents.TrackersURL}
+	}
+	if s.Torrents.TrackerLists == nil {
+		s.Torrents.TrackerLists = []string{}
+	}
 }

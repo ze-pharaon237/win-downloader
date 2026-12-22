@@ -1,4 +1,4 @@
-# Limites de la v0.7
+# Limites
 
 ## Vérifié (`make test`, `make vet`, `make build`, `make installer`, `make i18n-check`)
 
@@ -15,6 +15,7 @@
 - **Fichier d'état écrit sur place** : fichier principal tronqué en plein JSON → relu depuis `downloads.json.bak` ; réécriture plus courte correcte.
 - **Icône de l'appli** : les 9 tailles de `icon.ico` sont bien embarquées dans l'exe (fini le « W » de Wails).
 - Compilation Windows, `go vet` Linux et Windows, syntaxe et imports de tous les fichiers JavaScript.
+- **Torrents (v2.0)** : file d'attente, seed et sa fin, persistance, choix des fichiers, recréation du moteur et échec du port avec un faux moteur ; de bout en bout avec deux moteurs anacrolix en local (seed, magnet, métadonnées, un seul fichier choisi, contenu exact, pairs, pairs perdus, journal détaillé) ; décodeur ut_holepunch corrigé avec les octets réels de qBittorrent, libtorrent et µTorrent ; aucun NaN envoyé à l'interface. Essayé sous Windows sur de vrais torrents (jusqu'à 11,5 Gio).
 
 ## Pas encore vérifié
 
@@ -25,6 +26,8 @@
 - **Rien de la v0.4 n'a été lancé sous Windows** : icônes et miniatures du shell Windows (appels COM écrits sans pouvoir les exécuter), matériaux de fenêtre (acrylique, Mica, verre net) et leur changement à chaud, icônes des notifications Windows et clic dessus. **Rien de la v0.3 non plus** : onglets des Réglages, colonne de droite (connexions + journal, poignée), bouton à trois barres, notifications dans l'appli et Windows (clic, nettoyage du registre), infobulles, champs − / +, icône « fichier disparu », lecture de `config.ini` avec un fichier édité sous Windows.
 - Le journal technique de Wails : niveau réel de ce que Wails envoie au démarrage.
 - Débits réels sur une vraie connexion internet et sur de très gros fichiers ; durée d'un `Sync` de 1 ou 2 Gio sur un disque dur mécanique.
+
+- **Torrents** : l'installateur n'a pas été recompilé ni lancé avec le nettoyage des associations `.torrent` / `magnet:` à la désinstallation ; la reprise avec la base des pièces n'est vérifiable qu'avec l'exe sur un disque Windows (depuis `\\wsl.localhost`, base en mémoire).
 
 ## Pas encore fait
 
@@ -37,3 +40,10 @@
 - Exécutable et setup non signés (avertissement SmartScreen).
 - Pas de mise à jour automatique : on relance un setup plus récent.
 - Le `.part` d'un téléchargement retiré de la liste **sans** supprimer le fichier reste sur le disque (c'est voulu, mais rien ne le signale ensuite).
+- **Torrents** :
+  - l'uTP d'anacrolix est en Go pur (pas de CGO) et rend moins que libutp : le débit dépend beaucoup des seeds joignables en TCP ;
+  - l'UPnP d'anacrolix n'a trouvé aucun appareil lors des essais (port d'écoute fermé derrière la box) ;
+  - une IP bannie par anacrolix (pièce corrompue) peut encore être appelée (bug signalé, pas corrigé dans l'overlay) ;
+  - pas de budget de débit commun avec les téléchargements HTTP, pas de liaison à une interface réseau (VPN) ;
+  - le débit affiché n'est pas lissé ;
+  - l'exe contient du P2P : certains antivirus s'en méfient, et le pare-feu Windows pose la question au premier torrent.

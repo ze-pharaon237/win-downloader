@@ -10,12 +10,15 @@ import { VISUALIZERS } from '../visualizers/index.js';
 import { THEMES, customFrom } from '../core/theme.js';
 import { esc, fmtPct } from '../core/util.js';
 import { enhanceNumbers } from '../core/stepper.js';
-import { t, tx, LANGS, resolveLang } from '../i18n/index.js';
+import { t, tx, LANGS, resolveLang, locale } from '../i18n/index.js';
 
 const BASE_COLORS = ['bg', 'accent', 'ok', 'err'];
 const NOTIFY = ['done', 'error', 'linkDead', 'exists', 'missing', 'doubtful', 'queueDone', 'apiError'];
 const KIB = [64, 128, 256, 512, 1024, 2048, 4096];
 const MIB = [64, 128, 256, 512, 1024, 2048];
+const PIPE = [64, 128, 256, 512, 1024, 0]; // 0 = illimité
+const TRACKER = /^(udp|https?|wss):\/\/[^\s/?#]+\S*$/i;
+const LIST_URL = /^https?:\/\/[^\s/?#]+\S*$/i; // page de trackers
 const kib = v => v >= 1024 ? v / 1024 + ' ' + t('u.MiB') : v + ' ' + t('u.KiB');
 const mib = v => v >= 1024 ? v / 1024 + ' ' + t('u.GiB') : v + ' ' + t('u.MiB');
 
@@ -24,6 +27,14 @@ const set = (o, p, v) => { const k = p.split('.'), last = k.pop(); k.reduce((a, 
 
 export function createSettingsView(el, { api, info, settings, preview, getTheme }) {
   let cur = settings, inf = info, showToken = false, defaults = null, defaultsErr = '', tab = 'theme';
+  // listes de trackers lues sur les pages des réglages (module torrent) : copie locale, état des lectures
+  let tlists = null;
+  // associations .torrent / magnet: (Windows) : { supported, torrent, magnet }, relu à chaque affichage
+  let assoc = null;
+  const readAssoc = () => api.assocStatus?.().then(a => { const was = JSON.stringify(assoc); assoc = a; if (tab === 'torrents' && JSON.stringify(a) !== was) render(cur); }, () => { });
+  readAssoc();
+  api.torrents?.trackerLists?.().then(l => { tlists = l; if (tab === 'torrents') render(cur); }, () => { });
+  api.on('torrent:trackerlists', l => { tlists = l; if (tab === 'torrents') render(cur); });
   api.settings.defaults().then(d => { defaults = d; render(cur); })
     .catch(e => { defaultsErr = String(e?.message || e); render(cur); });
 
@@ -43,8 +54,9 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
     return `<button class="btn ghost sm" data-reset="${p}" ${same ? 'disabled' : ''} title="${esc(t(same ? 's.reset.same' : 's.reset.to'))}${shown}">${t('s.reset')}</button>`;
   };
   // libellé et explication d'un champ : clés « <k> » et « <k>.sub »
-  const row = (p, k, ctl) => `<div class="frow"><div class="fl"><b>${t(k)}${forced(p)}</b><small>${t(k + '.sub')}</small></div>
-    <div class="fc">${ctl}${reset(p)}</div></div>`;
+  // withReset = false : pas de bouton « Par défaut » (valeur par défaut tirée au hasard, comme le port des torrents)
+  const row = (p, k, ctl, withReset = true) => `<div class="frow"><div class="fl"><b>${t(k)}${forced(p)}</b><small>${t(k + '.sub')}</small></div>
+    <div class="fc">${ctl}${withReset ? reset(p) : ''}</div></div>`;
   const pathRow = (p, k, kind, ph = '') => row(p, k,
     `<input class="path" data-path="${p}" data-type="str" value="${esc(get(cur, p))}" spellcheck="false" placeholder="${esc(ph)}">
      <button class="btn" data-pick="${p}" data-kind="${kind}">${t('s.browse')}</button>`);
@@ -55,8 +67,13 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
   const toggle = (p, k, subP) => `<label class="toggle"><input type="checkbox" data-path="${p}" data-type="bool" ${get(cur, p) ? 'checked' : ''}><span class="tg"></span>
     <span><b>${t(k)}${forced(p)}</b><br><small>${t(k + '.sub', subP)}</small></span></label>`;
   const levels = ks => ks.map(k => [k, t('level.' + k + '.long')]);
+  const floatRow = (p, k, min, max, step) => row(p, k,
+    `<input class="num" type="number" data-path="${p}" data-type="float" value="${get(cur, p)}" min="${min}" max="${max}" step="${step}"><span class="range">${t('s.range', { min, max })}</span>`);
+  const off = c => c ? '' : ' off';
+  // ligne grisée quand le réglage dont elle dépend est coupé (elle reste modifiable)
+  const dim = (html, on) => on ? html : html.replace('class="frow"', 'class="frow off"');
 
-  const TABS = () => ['theme', 'viz', 'display', 'downloads', 'system', 'journal', 'notify', 'api', ...(inf.devTab ? ['dev'] : []), 'about'];
+  const TABS = () => ['theme', 'viz', 'display', 'downloads', 'torrents', 'system', 'journal', 'notify', 'api', ...(inf.devTab ? ['dev'] : []), 'about'];
 
   // Transparence : indépendante du thème choisi.
   const EFFECTS = ['acrylic', 'mica', 'tabbed', 'clear'];
@@ -157,8 +174,78 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
           ${row('downloads.userAgent', 's.dl.ua', `<input class="path mono" data-path="downloads.userAgent" data-type="str" value="${esc(cur.downloads.userAgent || '')}" spellcheck="false">`)}
         </div>`;
     },
+    torrents() {
+      const r = cur.torrents, tu = r.tuning, d = defaults?.torrents;
+      const tunedDefault = d && JSON.stringify(tu) === JSON.stringify(d.tuning);
+      return `<h2>${t('s.tab.torrents')}</h2>
+        <div class="form">
+          ${pathRow('torrents.dir', 's.tr.dir', 'dir')}
+          ${numRow('torrents.maxActive', 's.tr.maxActive', 1, 16)}
+        </div>
+        <div class="stack">${toggle('torrents.askFiles', 's.tr.askFiles')}${assoc?.supported ? toggle('torrents.associate', 's.tr.assoc') : ''}</div>
+        ${assoc?.supported && r.associate ? `<div class="acts-row"><span class="hint">${esc(assocText())}</span>
+          <button class="btn" data-act="defapps">${t('s.tr.assoc.open')}</button></div>` : ''}
+
+        <h3>${t('s.tr.seed')}</h3>
+        <p class="hint">${t('s.tr.seed.hint')}</p>
+        <div class="stack">${toggle('torrents.upLimitOn', 's.tr.upLimitOn')}</div>
+        <div class="form">
+          ${dim(numRow('torrents.upLimitKiB', 's.tr.upLimit', 10, 1000000, t('u.KiBps')), r.upLimitOn)}
+          ${selRow('torrents.seedUntil', 's.tr.seedUntil', ['done', 'ratio', 'always'].map(v => [v, t('s.tr.seedUntil.' + v)]), 'str')}
+          ${dim(floatRow('torrents.seedRatio', 's.tr.seedRatio', 0.1, 100, 0.1), r.seedUntil === 'ratio')}
+        </div>
+
+        <h3>${t('s.tr.trackers')}</h3>
+        <p class="hint">${t('s.tr.trackers.hint')}</p>
+        <div class="form">
+          <div class="frow frow-top"><div class="fl"><b>${t('s.tr.list')}${forced('torrents.trackers')}</b><small>${t('s.tr.list.sub')}</small></div>
+            <div class="fc"><textarea class="path lines" data-path="torrents.trackers" data-type="lines" rows="5" spellcheck="false"
+              placeholder="udp://tracker.example.org:1337/announce">${esc((r.trackers || []).join('\n'))}</textarea></div></div>
+          <div class="frow frow-top"><div class="fl"><b>${t('s.tr.url')}${forced('torrents.trackerLists')}</b><small>${t('s.tr.url.sub')}</small></div>
+            <div class="fc"><textarea class="path lines" data-path="torrents.trackerLists" data-type="urls" rows="3" spellcheck="false"
+              placeholder="https://…/trackers_best.txt">${esc((r.trackerLists || []).join('\n'))}</textarea>
+              <button class="btn" data-act="tlist" ${(r.trackerLists || []).length && !tlists?.lists?.some(l => l.busy) ? '' : 'disabled'}>${t('s.tr.url.refresh')}</button></div></div>
+        </div>
+        ${trackerListsStatus(r.trackerLists || [])}
+
+        <h3>${t('s.tr.net')}</h3>
+        <p class="hint">${t('s.tr.restart')}</p>
+        <div class="form">
+          ${row('torrents.net.port', 's.tr.port', `<input class="num" type="number" data-path="torrents.net.port" data-type="num" value="${r.net.port}" min="1024" max="65535">
+            <button class="btn" data-act="port">${t('s.tr.port.new')}</button>`, false)}
+          ${selRow('torrents.net.encryption', 's.tr.enc', ['prefer', 'require', 'off'].map(v => [v, t('s.tr.enc.' + v)]), 'str')}
+        </div>
+        <div class="stack">
+          ${toggle('torrents.net.upnp', 's.tr.upnp')}
+          ${toggle('torrents.net.utp', 's.tr.utp')}
+          ${toggle('torrents.net.dht', 's.tr.dht')}
+          ${toggle('torrents.net.pex', 's.tr.pex')}
+          ${toggle('torrents.net.lsd', 's.tr.lsd')}
+        </div>
+
+        <h3>${t('s.tr.tuning')}</h3>
+        <p class="hint">${t('s.tr.tuning.hint')}</p>
+        <div class="acts-row"><button class="btn" data-act="tuning" ${!d || tunedDefault ? 'disabled' : ''}>${t('s.tr.tuning.reset')}</button>
+          <span class="hint">${tunedDefault ? t('s.tr.tuning.isDefault') : ''}</span></div>
+        <div class="form">
+          ${numRow('torrents.tuning.conns', 's.tr.conns', 10, 500)}
+          ${selRow('torrents.tuning.pipeMiB', 's.tr.pipe', PIPE.map(v => [v, v ? mib(v) : t('s.tr.pipe.none')]))}
+          ${numRow('torrents.tuning.dialRate', 's.tr.dialRate', 1, 200, t('s.tr.perSec'))}
+          ${numRow('torrents.tuning.halfOpen', 's.tr.halfOpen', 5, 500)}
+          ${numRow('torrents.tuning.halfOpenTotal', 's.tr.halfOpenTotal', 10, 1000)}
+          ${numRow('torrents.tuning.dialTimeoutSec', 's.tr.dialTimeout', 3, 60, 's')}
+        </div>
+        <div class="stack">
+          ${toggle('torrents.tuning.retry', 's.tr.retry')}
+          <div class="sub-opts${off(tu.retry)}"><div class="form">
+            ${numRow('torrents.tuning.retryDelaySec', 's.tr.retryDelay', 10, 600, 's')}
+            ${numRow('torrents.tuning.retryMaxFails', 's.tr.retryMaxFails', 1, 10)}
+            ${numRow('torrents.tuning.lowReserve', 's.tr.lowReserve', 0, 1000)}
+          </div></div>
+        </div>`;
+    },
     system() {
-      const sy = cur.system, off = c => c ? '' : ' off';
+      const sy = cur.system;
       return `<h2>${t('s.tab.system')}</h2>
         <h3>${t('s.sys.tray')}</h3>
         ${inf.tray ? '' : `<p class="hint">${t('s.sys.noTray')}</p>`}
@@ -227,6 +314,7 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
         <p class="hint">${t('s.dev.hint')}</p>
         <div class="stack">
           ${toggle('dev.testFile', 's.dev.testFile')}
+          ${toggle('dev.torrentJournal', 's.dev.torrentJournal')}
         </div>
         <h3>${t('s.dev.log')}</h3>
         <div class="form">
@@ -246,6 +334,31 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
         </dl>`;
     },
   };
+
+  // État de chaque liste de trackers réglée : trackers trouvés, date de lecture, erreur.
+  function trackerListsStatus(addrs) {
+    if (!addrs.length) return '';
+    const when = iso => iso ? new Date(iso).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : '';
+    const line = addr => {
+      const l = tlists?.lists?.find(x => x.url === addr);
+      let txt = '';
+      if (l?.busy) txt = t('s.tr.url.busy');
+      else {
+        if (l?.fetchedAt) txt = t('s.tr.url.ok', { n: l.trackers.length, when: when(l.fetchedAt) });
+        if (l?.error) txt += `${txt ? ' · ' : ''}<span class="bad">${esc(t('s.tr.url.err', { e: l.error, when: when(l.triedAt) }))}</span>`;
+        txt ||= t('s.tr.url.never');
+      }
+      return `<li><span class="mono">${esc(addr)}</span> — ${txt}</li>`;
+    };
+    const total = addrs.length > 1 && tlists?.total ? `<p class="hint">${t('s.tr.url.total', { n: tlists.total })}</p>` : '';
+    return `<ul class="hint tlist">${addrs.map(line).join('')}</ul>${total}`;
+  }
+
+  function assocText() {
+    if (assoc.torrent && assoc.magnet) return t('s.tr.assoc.ok');
+    const who = ok => t(ok ? 's.tr.assoc.us' : 's.tr.assoc.other');
+    return t('s.tr.assoc.state', { t: who(assoc.torrent), m: who(assoc.magnet) });
+  }
 
   function render(s) {
     cur = s;
@@ -271,7 +384,20 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
     // champs génériques
     qa('[data-path]').forEach(i => i.onchange = () => {
       const p = i.dataset.path, ty = i.dataset.type;
-      const v = ty === 'bool' ? i.checked : ty === 'num' ? (parseInt(i.value, 10) || 0) : i.value.trim();
+      let v = ty === 'bool' ? i.checked : ty === 'num' ? (parseInt(i.value, 10) || 0) : ty === 'float' ? (parseFloat(i.value) || 0) : i.value.trim();
+      if (ty === 'lines') {
+        // une adresse par ligne (espaces et virgules acceptés), sans doublon ; vérifiée avant l'envoi
+        // pour ne pas perdre la saisie si une ligne est invalide
+        v = [...new Set(i.value.split(/[\s,;]+/).filter(Boolean))];
+        const badLine = v.find(x => !TRACKER.test(x));
+        if (badLine) { q('#setErr').textContent = t('s.tr.list.bad', { v: badLine }); return; }
+      }
+      if (ty === 'urls') { // adresses de pages, une par ligne, sans doublon
+        v = [...new Set(i.value.split(/[\s,;]+/).filter(Boolean))];
+        const badLine = v.find(x => !LIST_URL.test(x));
+        if (badLine) { q('#setErr').textContent = t('s.tr.url.bad', { v: badLine }); return; }
+        if (v.length > 20) { q('#setErr').textContent = t('s.tr.url.max'); return; }
+      }
       save(s => set(s, p, v));
     });
     qa('[data-reset]').forEach(b => b.onclick = () => save(s => set(s, b.dataset.reset, get(defaults, b.dataset.reset))));
@@ -314,6 +440,21 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme 
       else { const tok = await api.settings.newToken(); save(s => { s.api.token = tok; }); }
     });
     qa('[data-open]').forEach(a => a.onclick = e => { e.preventDefault(); api.openURL(a.dataset.open); });
+
+    // torrents : relire les listes de trackers, tirer un autre port, valeurs recommandées
+    const tl = q('[data-act=tlist]');
+    if (tl) tl.onclick = () => {
+      tl.disabled = true;
+      api.torrents.refreshTrackerLists().then(l => { tlists = l; render(cur); }, () => { /* les erreurs arrivent aussi par torrent:trackerlists */ });
+    };
+    const pt = q('[data-act=port]');
+    if (pt) pt.onclick = () => save(s => { s.torrents.net.port = 10000 + Math.floor(Math.random() * 39000); });
+    const tg = q('[data-act=tuning]');
+    if (tg) tg.onclick = () => save(s => { s.torrents.tuning = structuredClone(defaults.torrents.tuning); });
+
+    const da = q('[data-act=defapps]');
+    if (da) da.onclick = () => api.openDefaultApps().catch(e => { q('#setErr').textContent = String(e?.message || e); });
+    if (tab === 'torrents') readAssoc(); // le choix a pu changer dans Windows entre-temps
 
     const ad = q('[data-act=appdir]');
     if (ad) ad.onclick = () => api.win.openAppDir().catch(e => toast({ level: 'error', title: t('s.about.dir'), body: String(e?.message || e) }));

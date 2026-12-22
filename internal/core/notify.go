@@ -9,7 +9,8 @@ const (
 
 type Note struct {
 	Kind  string `json:"kind" doc:"done, error, linkDead, exists, missing, doubtful, queueDone, apiError"`
-	ID    string `json:"id,omitempty" doc:"Téléchargement concerné"`
+	ID    string `json:"id,omitempty" doc:"Téléchargement ou torrent concerné"`
+	Tab   string `json:"tab,omitempty" doc:"Onglet où le trouver : vide = Téléchargements, torrents = Torrents"`
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
 }

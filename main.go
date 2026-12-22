@@ -11,7 +11,9 @@ import (
 	"embed"
 	"encoding/json"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"ngblays-downloader/internal/api"
@@ -20,9 +22,11 @@ import (
 	"ngblays-downloader/internal/downloader"
 	"ngblays-downloader/internal/icons"
 	"ngblays-downloader/internal/notify"
+	"ngblays-downloader/internal/platform/assoc"
 	"ngblays-downloader/internal/platform/dialog"
 	"ngblays-downloader/internal/power"
 	"ngblays-downloader/internal/settings"
+	"ngblays-downloader/internal/torrent"
 )
 
 // version : une seule source, info.productVersion de wails.json (X.Y.Z.W, W = numéro de build),
@@ -105,11 +109,45 @@ func main() {
 	bus := core.NewBus()
 	dl := downloader.New(func() downloader.Config { return dlConfig(store.Get()) })
 	nt := notify.New(notifyConfig)
+	trConfig := func(s settings.Settings) torrent.Config {
+		r := s.Torrents
+		c := torrent.Config{Dir: r.Dir, MaxActive: r.MaxActive, AskFiles: r.AskFiles, SeedUntil: r.SeedUntil,
+			SeedRatio: r.SeedRatio, Trackers: r.Trackers, TrackerLists: r.TrackerLists}
+		if r.UpLimitOn {
+			c.UpLimitBps = int64(r.UpLimitKiB) << 10
+		}
+		return c
+	}
+	// Moteur torrent (anacrolix) : créé au démarrage du module avec les réglages du moment, recréé
+	// quand le réseau ou les réglages fins changent. Base des pièces vérifiées dans trDir.
+	trDir := filepath.Join(dir, "torrents")
+	// Journal détaillé (Réglages → Dev) : seulement avec onglet_dev, comme les autres réglages Dev.
+	trJournal := func(s settings.Settings) string {
+		if cfg.DevTab && s.Dev.TorrentJournal {
+			return filepath.Join(trDir, "journaux")
+		}
+		return ""
+	}
+	trEngine := func() (torrent.Engine, error) {
+		s := store.Get()
+		n, u := s.Torrents.Net, s.Torrents.Tuning
+		return torrent.NewEngine(torrent.EngineConfig{StateDir: trDir, Port: n.Port, UPnP: n.UPnP, UTP: n.UTP, DHT: n.DHT,
+			PEX: n.PEX, LSD: n.LSD, Encryption: n.Encryption, Conns: u.Conns, PipeMiB: u.PipeMiB, DialRate: u.DialRate,
+			HalfOpen: u.HalfOpen, HalfOpenTotal: u.HalfOpenTotal, DialTimeoutSec: u.DialTimeoutSec, Retry: u.Retry,
+			RetryDelay: time.Duration(u.RetryDelaySec) * time.Second, RetryMaxFails: u.RetryMaxFails, LowReserve: u.LowReserve,
+			JournalDir: trJournal(s)})
+	}
+	tr := torrent.New(trDir, trEngine, func() torrent.Config { return trConfig(store.Get()) })
 	pw := power.New(func() power.Config {
 		s := store.Get().System
 		return power.Config{PreventSleep: s.PreventSleep, KeepScreenOn: s.KeepScreenOn}
-	}, dl.Busy)
-	modules := []core.Module{store, nt, dl, pw, icons.New()}
+	}, func() bool { return dl.Busy() || tr.Busy() })
+	modules := []core.Module{store, nt, dl, tr, pw, icons.New()}
+	// Modules démarrés : l'interface ne crée que les onglets correspondants.
+	names := make([]string, 0, len(modules))
+	for _, m := range modules {
+		names = append(names, m.Name())
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	for _, m := range modules {
@@ -117,6 +155,17 @@ func main() {
 			dialog.Fatal(appName+" : démarrage du module "+m.Name(), err.Error())
 		}
 	}
+
+	// Fichiers .torrent et liens magnet: ouverts par Windows (association) : l'enregistrement est
+	// réécrit à chaque démarrage (l'exe a pu être déplacé) ; les arguments de ce lancement sont
+	// ajoutés tout de suite, ceux d'une relance arrivent par OnOpen (deuxième instance).
+	if store.Get().Torrents.Associate {
+		if err := assoc.Set(true); err != nil {
+			core.Log.Errorf("association .torrent / magnet: : %v", err)
+		}
+	}
+	wd, _ := os.Getwd()
+	go tr.Open(torrent.OpenArgs(os.Args[1:], wd))
 
 	server := api.New(bus, version)
 	server.Mount(modules...)
@@ -126,6 +175,12 @@ func main() {
 
 	// Réglages → modules. BeforeChange peut refuser (dossier impossible à créer, port occupé).
 	store.BeforeChange(func(_, n settings.Settings) error { return downloader.CheckConfig(dlConfig(n)) })
+	store.BeforeChange(func(o, n settings.Settings) error {
+		if o.Torrents.Dir != n.Torrents.Dir {
+			return torrent.CheckConfig(trConfig(n))
+		}
+		return nil
+	})
 	store.BeforeChange(func(o, n settings.Settings) error {
 		if apiConfig(o) != apiConfig(n) {
 			return server.Apply(apiConfig(n))
@@ -140,6 +195,21 @@ func main() {
 		if o.Downloads.StateFile != n.Downloads.StateFile {
 			dl.SaveNow()
 		}
+		if a, b := trConfig(o), trConfig(n); a.MaxActive != b.MaxActive || a.AskFiles != b.AskFiles ||
+			a.SeedUntil != b.SeedUntil || a.SeedRatio != b.SeedRatio {
+			tr.Reschedule()
+		}
+		if !slices.Equal(o.Torrents.Trackers, n.Torrents.Trackers) || !slices.Equal(o.Torrents.TrackerLists, n.Torrents.TrackerLists) {
+			tr.TrackersChanged()
+		}
+		if o.Torrents.Net != n.Torrents.Net || o.Torrents.Tuning != n.Torrents.Tuning || trJournal(o) != trJournal(n) {
+			go tr.RestartEngine() // quelques secondes (annonces « stopped ») : pas dans l'enregistrement des réglages
+		}
+		if o.Torrents.Associate != n.Torrents.Associate {
+			if err := assoc.Set(n.Torrents.Associate); err != nil {
+				core.Log.Errorf("association .torrent / magnet: : %v", err)
+			}
+		}
 		if o.Dev != n.Dev {
 			if err := core.Log.Configure(logConfig(n)); err != nil {
 				core.Log.Errorf("journal technique : %v", err)
@@ -149,17 +219,22 @@ func main() {
 
 	app := desktop.New(bus, desktop.Config{
 		Name:      appName,
-		Info:      desktop.Info{Version: version, SettingsPath: path, ConfigPath: cfg.Path, AppDir: dir, DevTab: cfg.DevTab},
+		Info:      desktop.Info{Version: version, SettingsPath: path, ConfigPath: cfg.Path, AppDir: dir, DevTab: cfg.DevTab, Modules: names},
 		APIStatus: server.Status,
 		Forced:    store.Forced,
 		Glass:     func() settings.Glass { return store.Get().UI.Glass },
 		System:    func() settings.System { return store.Get().System },
-		PauseAll:  func() { dl.PauseAll() },
-		ResumeAll: func() { dl.ResumeAll() },
+		PauseAll:  func() { dl.PauseAll(); tr.PauseAll() },
+		ResumeAll: func() { dl.ResumeAll(); tr.ResumeAll() },
+		// info-bulle de l'icône : téléchargements HTTP et torrents additionnés (le seed ne compte pas)
 		Activity: func() desktop.Activity {
 			n, got, size, bps := dl.Activity()
-			return desktop.Activity{Count: n, Received: got, Size: size, Speed: bps}
+			tn, tgot, tsize, tbps := tr.Activity()
+			return desktop.Activity{Count: n + tn, Received: got + tgot, Size: size + tsize, Speed: bps + tbps}
 		},
+		// Explorateur et navigateurs passent des chemins absolus ; dir (dossier de l'exe selon Wails)
+		// ne sert qu'à un chemin relatif tapé à la main.
+		OnOpen: func(args []string, dir string) { tr.Open(torrent.OpenArgs(args, dir)) },
 		OnShutdown: func() {
 			cancel()
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
