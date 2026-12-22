@@ -93,7 +93,11 @@ func (m *Module) checkFiles(ctx context.Context) {
 // notify publie un événement de notification ; le module notify décide quoi en faire
 // (rien, dans l'appli, notification Windows) selon les réglages.
 func (m *Module) notify(kind, id, title, body string) {
+	m.notifyNote(core.Note{Kind: kind, ID: id, Title: title, Body: body})
+}
+
+func (m *Module) notifyNote(n core.Note) {
 	if m.emit != nil {
-		m.emit.Emit(core.EventNotify, core.Note{Kind: kind, ID: id, Title: title, Body: body})
+		m.emit.Emit(core.EventNotify, n)
 	}
 }

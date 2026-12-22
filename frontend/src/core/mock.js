@@ -21,11 +21,12 @@ const initialSettings = () => ({
     glass: { enabled: false, effect: 'acrylic', opacity: 72, grain: true, rim: true, panels: true } },
   downloads: { dir: 'C:\\Users\\vous\\Downloads', tempDir: '', connections: 8, parts: 16, maxActive: 3, stateFile: 'C:\\Outils\\ngblays-downloader\\downloads.json',
     bufferKiB: 1024, syncMiB: 256, syncDelaySec: 5, checkEverySec: 60, limitOn: false, limitMBps: 20,
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', torrentLinks: 'ask' },
   system: { tray: true, closeToTray: false, minimizeToTray: false, autostart: false, startHidden: true, resumeOnStart: true, preventSleep: true, keepScreenOn: false },
+  updates: { auto: true, when: 'daily', action: 'notify' },
   journal: { enabled: true, level: 'info', dir: 'C:\\Outils\\ngblays-downloader\\logs\\telechargements' },
   notify: { durationSec: 6, events: { done: { app: true, system: true }, error: { app: true, system: true }, linkDead: { app: true, system: true },
-    exists: { app: true, system: false }, missing: { app: true, system: false }, doubtful: { app: true, system: false },
+    exists: { app: true, system: false }, torrentLink: { app: true, system: true }, missing: { app: true, system: false }, doubtful: { app: true, system: false },
     queueDone: { app: false, system: false }, apiError: { app: true, system: false } } },
   api: { enabled: true, addr: '127.0.0.1:8787', token: 'simulation-0123456789abcdef', docs: true },
   torrents: { dir: 'C:\\Users\\vous\\Downloads\\Torrents', maxActive: 3, askFiles: true, upLimitOn: false, upLimitKiB: 1024,
@@ -141,7 +142,7 @@ function snapshot(d) {
     id: d.id, url: d.url, name: d.name, path: d.path, part: d.part, size: d.size,
     received: d.segs.reduce((a, s) => a + (s.pos - s.start), 0), verified: Math.round(d.verified),
     speed: d.conns.reduce((a, c) => a + (c.state === 'active' ? c.speed : 0), 0),
-    state: d.state, error: d.error, errorKind: d.errorKind, notice: d.notice, sha256: d.sha,
+    state: d.state, error: d.error, errorKind: d.errorKind, notice: d.notice, sha256: d.sha, torrentId: d.torrentId || '',
     connections: d.nconn, parts: d.nparts, splits: d.splits, drops: d.drops, elapsed: d.elapsed, created: d.created, finished: d.finished,
     conns: d.conns.map(c => ({ id: c.id, state: run ? c.state : 'idle', speed: run && c.state === 'active' ? c.speed : 0, bytes: Math.round(c.bytes),
       retryIn: c.state === 'retry' ? Math.max(0, c.until - d.t) : 0 })),
@@ -200,8 +201,11 @@ export function createMock() {
   if (!settings.ui.layouts) settings.ui.layouts = {};
   if (!settings.ui.tables) settings.ui.tables = {};
   if (!settings.system) settings.system = initialSettings().system;
+  if (!settings.updates) settings.updates = initialSettings().updates;
   if (!settings.downloads.limitMBps) Object.assign(settings.downloads, { limitOn: false, limitMBps: 20 });
   if (!settings.downloads.userAgent) settings.downloads.userAgent = initialSettings().downloads.userAgent;
+  if (!settings.downloads.torrentLinks) settings.downloads.torrentLinks = 'ask';
+  if (!settings.notify.events.torrentLink) settings.notify.events.torrentLink = { app: true, system: true };
   if (!settings.torrents) settings.torrents = initialSettings().torrents;
   if (!settings.torrents.trackerLists) { // une seule liste dans l'ancienne version
     settings.torrents.trackerLists = settings.torrents.trackersURL ? [settings.torrents.trackersURL] : [];
@@ -242,11 +246,28 @@ export function createMock() {
   const torrents = torrentsMock(emit, () => mockSettings, (kind, id, title, body) => note(kind, { id }, title, body, 'torrents'), trackerListsMock(emit));
   const find = id => { const d = list.find(x => x.id === id); if (!d) throw new Error('téléchargement inconnu'); return d; };
   const changed = () => { save(); emit('downloader:snapshot', { downloads: snaps() }); };
+  // Mise à jour simulée : « Vérifier » trouve une version 9.9.9.9 ; « Installer » la télécharge, puis
+  // s'arrête là (rien à relancer dans un navigateur).
+  let upd = { current: 'simulation', latest: '', url: 'https://github.com/ze-pharaon237/win-downloader/releases/latest',
+    checking: false, busy: '', error: '', checkedAt: 0, portable: true, ready: false, updated: false, supported: true };
+  const updSet = o => { upd = { ...upd, ...o }; emit('update:changed', { ...upd }); };
+  const update = {
+    status: async () => ({ ...upd }),
+    check: async () => {
+      updSet({ checking: true, error: '' });
+      setTimeout(() => updSet({ checking: false, latest: '9.9.9.9', checkedAt: Math.floor(Date.now() / 1000) }), 800);
+    },
+    install: async () => {
+      if (!upd.latest) throw new Error('aucune nouvelle version connue : vérifie d\'abord');
+      updSet({ busy: 'download' });
+      setTimeout(() => updSet({ busy: '', ready: true, error: 'simulation : rien à installer dans un navigateur' }), 1200);
+    },
+  };
   const api = {
     mock: true,
     info: async () => ({ version: 'simulation', settingsPath: 'C:\\Outils\\ngblays-downloader\\settings.json', configPath: 'C:\\Outils\\ngblays-downloader\\config.ini', appDir: 'C:\\Outils\\ngblays-downloader',
       devTab: true, forced: [], backdrop: false,
-      modules: ['settings', 'notify', 'downloader', 'torrents', 'power', 'icons'],
+      modules: ['settings', 'notify', 'downloader', 'torrents', 'power', 'icons', 'update'],
       api: { running: settings.api.enabled, addr: settings.api.addr, docs: settings.api.docs } }),
     pickFolder: async (title, cur) => prompt(title + ' (simulation)', cur || '') || '',
     pickFile: async (title, cur) => prompt(title + ' (simulation)', cur || '') || '',
@@ -275,22 +296,33 @@ export function createMock() {
       list: async () => snaps(),
       warning: async () => '',
       startMany: async (urls, connections = 0, parts = 0) => {
-        const bad = urls.map((u, i) => /^https?:\/\/.+/.test(u) ? '' : `lien ${i + 1} : adresse invalide`).filter(Boolean);
+        const bad = urls.map((u, i) => /^(https?:\/\/.+|magnet:)/i.test(u) ? '' : `lien ${i + 1} : adresse invalide`).filter(Boolean);
         if (bad.length) throw new Error(bad.join(' ; ') + ' (aucun téléchargement lancé)');
         const ids = [];
         for (const u of urls) ids.push(await api.downloads.start(u, connections, parts));
         return ids;
       },
       start: async (url, connections = 0, parts = 0) => {
-        if (!/^https?:\/\/.+/.test(url)) throw new Error('adresse invalide : http:// ou https:// attendu');
+        const magnet = /^magnet:/i.test(url);
+        if (!magnet && !/^https?:\/\/.+/.test(url)) throw new Error('adresse invalide : http:// ou https:// attendu');
         const d = makeDownload(url, connections || settings.downloads.connections, parts || settings.downloads.parts, settings.downloads.dir);
         list.push(d);
-        if (/exists/i.test(url)) { d.state = 'exists'; d.notice = 'Déjà présent : 1,24 Go, modifié le 14/12/2026 à 22:10'; } // simule un fichier déjà là
+        // liens torrent : magnet toujours envoyé au module torrent ; .torrent selon le réglage
+        const sent = () => { d.state = 'sent'; d.torrentId = '0123456789abcdef0123456789abcdef01234567'; d.path = d.part = ''; };
+        const mode = settings.downloads.torrentLinks || 'ask';
+        if (magnet) { d.name = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('dn') || 'magnet'; sent(); }
+        else if (/\.torrent($|\?)/i.test(url) && mode !== 'download') { if (mode === 'torrent') sent(); else { d.state = 'torrent'; d.path = d.part = ''; } }
+        else if (/exists/i.test(url)) { d.state = 'exists'; d.notice = 'Déjà présent : 1,24 Go, modifié le 14/12/2026 à 22:10'; } // simule un fichier déjà là
         else enqueue(d);
         changed(); return d.id;
       },
       resolve: async (id, action) => {
         const d = find(id);
+        if (d.state === 'torrent' && (action === 'torrent' || action === 'download')) {
+          if (action === 'torrent') { d.state = 'sent'; d.torrentId = '0123456789abcdef0123456789abcdef01234567'; changed(); return; }
+          d.path = `${settings.downloads.dir}\\${d.name}`; d.part = d.path + '.part';
+          enqueue(d); changed(); return;
+        }
         if (d.state !== 'exists') throw new Error('pas en attente de décision');
         if (action === 'rename') { d.name = d.name.replace(/(\.[^.]*)?$/, ' (2)$1'); d.path = d.path.replace(/[^\\]*$/, d.name); }
         enqueue(d); changed();
@@ -322,6 +354,7 @@ export function createMock() {
     on: (ev, cb) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(cb); },
     icons: { ext: async () => '', file: async () => '', thumb: async () => '' },
     torrents,
+    update,
     win: { minimise() { }, toggleMaximise() { }, quit() { }, theme() { }, openAppDir: async () => { } },
   };
   return api;

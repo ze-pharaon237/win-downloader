@@ -36,6 +36,8 @@ src/styles/app.css
 - **Carte d'état** en bas de la scène, selon l'état :
   - *en attente* : rang dans la file, « Sortir de la file » ;
   - *déjà présent* (un fichier du même nom est dans le dossier) : chemin, taille et date du fichier existant, **Télécharger quand même** (copie « nom (2) »), **Remplacer le fichier**, Afficher, Annuler (retire la ligne) ;
+  - *fichier torrent* (lien vers un `.torrent`, réglage « demander ») : **Envoyer aux torrents**, **Télécharger le fichier**, Annuler ; les deux premiers aussi en boutons sur la ligne ;
+  - *envoyé aux torrents* (lien magnet, ou `.torrent` envoyé) : **Voir dans Torrents** ; la ligne reste dans la liste, marquée « → Torrents », avec le même bouton ;
   - *en pause* : % reçu, **Continuer**, Supprimer… ;
   - *erreur « lien »* : message, champ **Nouveau lien vers le même fichier** + « Reprendre avec ce lien », ou « Réessayer l'ancien lien » ;
   - *autre erreur* : Réessayer, « Autre lien… » ;
@@ -179,11 +181,11 @@ Limite : « Afficher le bureau » (Win+D) ne réduit pas les fenêtres sous Wind
 
 ## Zone de notification
 
-Icône de l'exe à côté de l'horloge (`internal/platform/tray`). Clic : la fenêtre revient. Clic droit : Ouvrir, Tout mettre en pause, Tout reprendre, Quitter ; le menu suit le thème clair/sombre de Windows. Les libellés viennent de l'interface, dans sa langue (`App.SetTrayTexts`). L'info-bulle montre la progression (« 2 téléchargements · 45 % · 31,2 Mo/s »), calculée en Go chaque seconde et envoyée seulement si le texte change (`App.tipLoop`) : la page peut dormir. Ses textes viennent de l'interface, dans sa langue (`App.SetTrayTipTexts` : textes, unité, séparateur décimal).
+Icône de l'exe à côté de l'horloge (`internal/platform/tray`). Clic : la fenêtre revient. Clic droit : Ouvrir, nouvelle version s'il y en a une (« Nouvelle version X… » ouvre Réglages → À propos ; « Installer la version X » une fois téléchargée), Tout mettre en pause, Tout reprendre, Quitter ; le menu suit le thème clair/sombre de Windows. Les libellés viennent de l'interface, dans sa langue (`App.SetTrayTexts`). L'info-bulle montre la progression (« 2 téléchargements · 45 % · 31,2 Mo/s »), et une ligne « Nouvelle version X disponible », calculée en Go chaque seconde et envoyée seulement si le texte change (`App.tipLoop`) : la page peut dormir. Ses textes viennent de l'interface, dans sa langue (`App.SetTrayTipTexts` : textes, unité, séparateur décimal).
 
 ## Écran Réglages
 
-Onglets à gauche : **Thème · Visualiseur · Affichage (dont la langue) · Téléchargements (dont le plafond de débit) · Système (zone de notification, démarrage, mise en veille) · Journal · Notifications · API · Dev · À propos**. L'onglet Dev n'existe que si `config.ini` contient `onglet_dev = true`. **À propos** affiche le dossier de l'appli (réglages, liste, journaux, profil WebView2) avec un bouton **Ouvrir** qui l'ouvre dans l'Explorateur.
+Onglets à gauche : **Thème · Visualiseur · Affichage (dont la langue) · Téléchargements (dont le plafond de débit) · Système (zone de notification, démarrage, mise en veille) · Journal · Notifications · API · Dev · À propos**. L'onglet Dev n'existe que si `config.ini` contient `onglet_dev = true`. **À propos** affiche le dossier de l'appli (réglages, liste, journaux, profil WebView2) avec un bouton **Ouvrir** qui l'ouvre dans l'Explorateur, puis les **mises à jour** : état (événement `update:changed`), **Vérifier maintenant**, **Voir les nouveautés**, **Installer** (avec des téléchargements en cours, une confirmation dit qu'ils seront mis en pause puis repris) et les réglages de la vérification automatique. Voir [configuration.md](configuration.md#mises-à-jour).
 
 - Chaque champ texte, nombre et chemin a un bouton **Par défaut**, grisé quand la valeur est déjà celle par défaut (l'infobulle montre la valeur rétablie). Les valeurs par défaut viennent du backend (`settings.Service.Defaults`). Pas de bouton sur les interrupteurs oui/non, ni sur le jeton (« Régénérer »).
 - Un réglage imposé par la section `[forcer]` de `config.ini` porte un badge **forcé**.

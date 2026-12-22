@@ -33,7 +33,7 @@ Erreurs au format RFC 9457 (`application/problem+json`) : `{"title":"…","statu
 | POST | `/api/downloads/batch` | `{"urls":["https://…","https://…"],"connections":8,"parts":32}` (1 à 1000 liens ; réglages appliqués à chacun) → `202 {"ids":[…]}` dans l'ordre des liens. Tous les liens sont vérifiés d'abord : un seul invalide → `400` qui le désigne, et rien n'est lancé |
 | GET | `/api/downloads/{id}` | Un instantané (`missing: true` si le fichier a disparu du disque) |
 | GET | `/api/downloads/{id}/log` | Journal du téléchargement : `[{"t":…,"l":"info","c":2,"m":"…"}]`, les dernières lignes |
-| POST | `/api/downloads/{id}/resolve` | `{"action":"rename"}` ou `{"action":"replace"}` → `202` ; pour un téléchargement dans l'état `exists` (fichier déjà présent). Annuler = `DELETE` |
+| POST | `/api/downloads/{id}/resolve` | État `exists` (fichier déjà présent) : `{"action":"rename"}` ou `{"action":"replace"}`. État `torrent` (fichier `.torrent`) : `{"action":"torrent"}` (l'envoyer au module torrent) ou `{"action":"download"}` (le télécharger). → `202`. Annuler = `DELETE` |
 | POST | `/api/downloads/{id}/pause` | `204` ; le `.part` est conservé |
 | PUT | `/api/downloads/{id}/limit` | `{"limitMBps":5}` → `204` ; plafond propre à ce téléchargement, à chaud ; `0` le retire (le plafond global reste) |
 | POST | `/api/downloads/pause-all` | `{"count":n}` ; tout ce qui tourne ou attend (pas de reprise automatique au démarrage) |
@@ -56,6 +56,8 @@ Erreurs au format RFC 9457 (`application/problem+json`) : `{"title":"…","statu
 | GET | `/dev/testfile` | Fichier virtuel de test, public, hors doc ; seulement avec `onglet_dev = true` (voir [moteur.md](moteur.md)) |
 
 **Plafond** : `POST /api/downloads` et `/batch` acceptent aussi `"limitMBps"` (0 à 10000), le plafond propre à chaque téléchargement lancé. Le plafond global se règle dans les réglages (`downloads.limitOn`, `downloads.limitMBps`).
+
+**Liens torrent** : `POST /api/downloads` et `/batch` acceptent aussi les liens `magnet:`, envoyés directement au module torrent (état `sent`, `torrentId` : empreinte du torrent ; sans module torrent : `400`). Un lien http(s) vers un fichier `.torrent` (nom en `.torrent` ou type `application/x-bittorrent`) suit le réglage `downloads.torrentLinks` : `ask` → état `torrent`, en attente de `/resolve` ; `torrent` → envoyé au module torrent (état `sent`, rien n'est écrit dans le dossier) ; `download` → téléchargé comme un autre fichier. C'est le chemin de l'extension du navigateur.
 
 **Fichier déjà présent** : `POST /api/downloads` et `/batch` acceptent `"ifExists"`. Absent : le téléchargement s'arrête dans l'état `exists` et attend une décision (dans l'appli ou par `/resolve`). `"rename"` : télécharger sous « nom (2) ». `"replace"` : remplacer le fichier à la fin.
 
@@ -82,7 +84,7 @@ data: {"kind":"done","id":"a1b2c3d4e5f6","title":"Téléchargement terminé","bo
 
 Pour un torrent, `notify` porte aussi `"tab":"torrents"` et `id` est l'empreinte (`done` seulement pour l'instant).
 
-`notify` est publié pour chaque événement notifiable (`done`, `error`, `linkDead`, `exists`, `missing`, `doubtful`, `queueDone`, `apiError`), quels que soient les réglages de notification : un client de l'API décide lui-même quoi en faire.
+`notify` est publié pour chaque événement notifiable (`done`, `error`, `linkDead`, `exists`, `torrentLink`, `missing`, `doubtful`, `queueDone`, `apiError`), quels que soient les réglages de notification : un client de l'API décide lui-même quoi en faire.
 
 **`downloader:snapshot` est incrémental.** Avec `"full": true`, c'est la liste complète, dans l'ordre : elle remplace la précédente. Avec `"full": false` (la plupart des envois pendant un téléchargement), seuls les téléchargements actifs et ceux qui viennent de cesser de l'être sont présents : les autres n'ont pas changé, fusionne par `id`. Une liste complète part après chaque changement de la liste ou d'un téléchargement inactif, et toutes les 5 s pendant un téléchargement. Un client qui se connecte en cours de route commence donc par `GET /api/downloads`. Un client qui n'anime rien ajoute `?light=true` : sans les connexions et les plages, un instantané pèse quelques centaines d'octets.
 

@@ -61,6 +61,12 @@ function wailsApi() {
       // torrents ouverts par Windows pas encore montrés (au démarrage, puis à chaque torrent:opened)
       takeOpened: () => go.torrent.Service.TakeOpened(),
     },
+    // Nouvelle version (releases GitHub) ; ensuite, événement update:changed. Réglages → À propos.
+    update: go.update?.Service && {
+      status: () => go.update.Service.Status(),
+      check: () => go.update.Service.Check(),
+      install: () => go.update.Service.Install(), // télécharge si besoin, installe, ferme et relance
+    },
     // Icônes Windows (data URL PNG, ou '' : l'interface garde ses icônes par catégorie).
     icons: {
       ext: name => go.icons.Service.Ext(name),

@@ -24,9 +24,11 @@ import (
 	"ngblays-downloader/internal/notify"
 	"ngblays-downloader/internal/platform/assoc"
 	"ngblays-downloader/internal/platform/dialog"
+	"ngblays-downloader/internal/platform/instance"
 	"ngblays-downloader/internal/power"
 	"ngblays-downloader/internal/settings"
 	"ngblays-downloader/internal/torrent"
+	"ngblays-downloader/internal/update"
 )
 
 // version : une seule source, info.productVersion de wails.json (X.Y.Z.W, W = numéro de build),
@@ -54,6 +56,12 @@ const appName = "NgBlays - Downloader"
 var assets embed.FS
 
 func main() {
+	// Relancée par une mise à jour : l'ancienne version est peut-être encore en train de se fermer
+	// (elle enregistre ses listes). Sans attendre, Wails passerait la main à l'ancienne et quitterait.
+	updated := update.Updated()
+	if updated {
+		instance.WaitGone(desktop.InstanceID, 30*time.Second)
+	}
 	dir, err := settings.ExeDir()
 	if err != nil {
 		dialog.Fatal(appName, err.Error())
@@ -88,7 +96,8 @@ func main() {
 			BufferSize: d.BufferKiB << 10, SyncBytes: int64(d.SyncMiB) << 20, SyncDelay: time.Duration(d.SyncDelaySec) * time.Second,
 			CheckEvery: time.Duration(d.CheckEvery) * time.Second,
 			JournalOn:  s.Journal.Enabled, JournalLevel: s.Journal.Level, JournalDir: s.Journal.Dir,
-			ResumeOnStart: s.System.ResumeOnStart, UserAgent: d.UserAgent}
+			// après une mise à jour, ce qu'elle a interrompu reprend, quel que soit le réglage
+			ResumeOnStart: s.System.ResumeOnStart || updated, UserAgent: d.UserAgent, TorrentLinks: d.TorrentLinks}
 		if d.LimitOn {
 			c.LimitBps = int64(d.LimitMBps) * 1e6
 		}
@@ -138,11 +147,23 @@ func main() {
 			JournalDir: trJournal(s)})
 	}
 	tr := torrent.New(trDir, trEngine, func() torrent.Config { return trConfig(store.Get()) })
+	// Liens torrent reçus par le downloader (magnet, fichier .torrent) : ajoutés au module torrent.
+	dl.SetTorrent(func(src string, meta []byte) (string, bool, error) {
+		id, err := tr.Add(torrent.AddIn{Source: src, Torrent: meta})
+		if torrent.IsExists(err) {
+			return id, true, nil
+		}
+		return id, false, err
+	})
 	pw := power.New(func() power.Config {
 		s := store.Get().System
 		return power.Config{PreventSleep: s.PreventSleep, KeepScreenOn: s.KeepScreenOn}
 	}, func() bool { return dl.Busy() || tr.Busy() })
-	modules := []core.Module{store, nt, dl, tr, pw, icons.New()}
+	up := update.New(version, dir, func() update.Config {
+		u := store.Get().Updates
+		return update.Config{Auto: u.Auto, Interval: update.Interval(u.When), Download: u.Action == "download"}
+	})
+	modules := []core.Module{store, nt, dl, tr, pw, icons.New(), up}
 	// Modules démarrés : l'interface ne crée que les onglets correspondants.
 	names := make([]string, 0, len(modules))
 	for _, m := range modules {
@@ -234,7 +255,9 @@ func main() {
 		},
 		// Explorateur et navigateurs passent des chemins absolus ; dir (dossier de l'exe selon Wails)
 		// ne sert qu'à un chemin relatif tapé à la main.
-		OnOpen: func(args []string, dir string) { tr.Open(torrent.OpenArgs(args, dir)) },
+		OnOpen:        func(args []string, dir string) { tr.Open(torrent.OpenArgs(args, dir)) },
+		Update:        up.State,
+		InstallUpdate: up.Install,
 		OnShutdown: func() {
 			cancel()
 			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -255,6 +278,7 @@ func main() {
 		}
 	})
 	nt.SetSystem(app)
+	up.SetHost(update.Host{Quit: app.Quit, Hidden: app.Hidden})
 
 	var binds []any
 	for _, m := range modules {

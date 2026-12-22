@@ -133,6 +133,7 @@ main { position: relative; min-height: 0 }
 .chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; animation: blink 1.1s infinite }
 .chip.verifying { color: color-mix(in srgb, var(--ok) 60%, var(--accent)) }
 .chip.done { color: var(--ok) } .chip.done i { animation: none }
+.chip.sent { color: var(--ok) } .chip.torrent { color: var(--accent) } .chip.sent i, .chip.torrent i { animation: none }
 .chip.error { color: var(--err) } .chip.error i, .chip.paused i, .chip.queued i { animation: none }
 .chip.paused, .chip.queued { color: var(--mut) }
 .chip.checking { color: color-mix(in srgb, var(--ok) 50%, var(--accent)) }
@@ -248,7 +249,8 @@ main { position: relative; min-height: 0 }
 .rconfirm .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px }
 .rconfirm .q small { color: var(--mut); font-size: 11.5px }
 .btn[hidden] { display: none }
-.row[data-state=exists] .st { background: var(--accent); opacity: .6 }
+.row[data-state=exists] .st, .row[data-state=torrent] .st { background: var(--accent); opacity: .6 }
+.row[data-state=sent] .st { background: var(--ok); opacity: .6 }
 .endcard p.mono-path { color: var(--tx); overflow-wrap: anywhere; max-width: 560px; margin: 6px auto 0 }
 .row.confirm { background: color-mix(in srgb, var(--err) 8%, transparent); border-color: color-mix(in srgb, var(--err) 30%, transparent); cursor: default }
 .row.confirm .rmain { display: none }
@@ -360,6 +362,11 @@ main { position: relative; min-height: 0 }
 .about { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font-size: 12.5px; user-select: text }
 .about dt { color: var(--mut) }
 .about small { color: var(--dim); font-family: var(--ui) }
+/* Réglages → À propos : mises à jour */
+.up-status { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 10px; font-size: 12.5px }
+.up-status.new b { color: var(--accent) }
+.up-status small { font-size: 12px }
+.up-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px }
 
 @media (prefers-reduced-motion: reduce) { .chip i, .row .st { animation: none } }
 /* veille (fenêtre réduite ou cachée) : plus d'animation en boucle. Les animations finies (notifications) continuent. */
@@ -386,6 +393,11 @@ ul.tlist { list-style: none; padding: 0 } ul.tlist li { margin: 2px 0; overflow-
 .frow-top .fc > .btn { align-self: start }
 /* pastille d'activité d'un onglet : verte pendant un téléchargement, discrète pendant le seed seul */
 .tabs button .tab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; vertical-align: 1px; background: var(--ok); box-shadow: 0 0 6px var(--ok) }
+/* nouvelle version : icône après « Réglages », ouvre Réglages → À propos */
+.tabs .upd-btn { display: inline-flex; align-items: center; padding: 5px 8px; color: var(--accent); filter: drop-shadow(0 0 4px var(--accent)) }
+.tabs .upd-btn:hover { color: var(--accent); background: rgba(255,255,255,.07) }
+.tabs .upd-btn[hidden] { display: none }
+.tabs .upd-btn.ready { color: var(--ok); filter: drop-shadow(0 0 4px var(--ok)) }
 .tabs button .tab-dot.seed { background: var(--mut); box-shadow: none; opacity: .7 }
 .toggle small .bad { color: var(--err) }
 .toggle a { color: var(--accent) }

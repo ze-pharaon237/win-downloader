@@ -50,6 +50,8 @@ type record struct {
 	ErrorKind    ErrKind     `json:"errorKind,omitempty"`
 	Notice       string      `json:"notice,omitempty"`
 	IfExists     string      `json:"ifExists,omitempty"`
+	Torrent      string      `json:"torrent,omitempty"`
+	TorrentID    string      `json:"torrentId,omitempty"`
 	SHA256       string      `json:"sha256,omitempty"`
 	Splits       int         `json:"splits"`
 	Drops        int         `json:"drops"`
@@ -69,6 +71,7 @@ func (d *Download) record() record {
 	r := record{ID: d.ID, URL: d.url, Name: d.name, Path: d.path, Part: d.part, Dir: d.dir, TempDir: d.tempDir,
 		Connections: d.nconn, Parts: d.nparts, Size: d.size, Ranges: d.ranges, ETag: d.etag, LastModified: d.lastMod,
 		ContentType: d.ctype, State: d.state, Error: d.err, ErrorKind: d.kind, Notice: d.notice, IfExists: d.ifExists, SHA256: d.sha,
+		Torrent: d.torrent, TorrentID: d.torrentID,
 		Splits: d.splits, Drops: d.drops, Elapsed: d.elapsed, Created: d.created, Finished: d.finished,
 		LimitMBps: d.limitMBps, Interrupted: d.interrupted}
 	if !d.started.IsZero() {
@@ -86,6 +89,7 @@ func fromRecord(r record) *Download {
 	d := &Download{ID: r.ID, url: r.URL, name: r.Name, path: r.Path, part: r.Part, dir: r.Dir, tempDir: r.TempDir,
 		nconn: r.Connections, nparts: r.Parts, size: r.Size, ranges: r.Ranges, etag: r.ETag, lastMod: r.LastModified,
 		ctype: r.ContentType, state: r.State, err: r.Error, kind: r.ErrorKind, notice: r.Notice, ifExists: r.IfExists, sha: r.SHA256,
+		torrent: r.Torrent, torrentID: r.TorrentID,
 		splits: r.Splits, drops: r.Drops, elapsed: r.Elapsed, created: r.Created, finished: r.Finished,
 		limitMBps: r.LimitMBps, interrupted: r.Interrupted}
 	d.lim.set(int64(r.LimitMBps) * 1e6)

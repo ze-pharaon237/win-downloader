@@ -83,3 +83,10 @@ func (m *Module) takeOpened() []Opened {
 	}
 	return out
 }
+
+// Add ajoute un torrent (lien magnet, empreinte, chemin ou contenu d'un .torrent) sans changer
+// d'onglet : liens reçus par le module downloader (Réglages → Téléchargements → Liens torrent).
+func (m *Module) Add(in AddIn) (string, error) { return m.add(in) }
+
+// IsExists : l'erreur de Add dit que le torrent est déjà dans la liste (l'empreinte est renvoyée).
+func IsExists(err error) bool { return errors.Is(err, errExists) }

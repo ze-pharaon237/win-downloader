@@ -73,7 +73,12 @@ func newModule(t *testing.T, dir string, maxActive int) (*Module, func()) {
 // dans le dossier pendant sa suppression (« directory not empty »).
 func startModule(t *testing.T, cfg Config, emit core.Emitter) (*Module, func()) {
 	t.Helper()
-	m := New(func() Config { return cfg })
+	return startModuleWith(t, New(func() Config { return cfg }), emit)
+}
+
+// startModuleWith : comme startModule, pour un module déjà créé (et branché : SetTorrent…).
+func startModuleWith(t *testing.T, m *Module, emit core.Emitter) (*Module, func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := m.Start(ctx, emit); err != nil {
 		cancel()

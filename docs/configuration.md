@@ -108,7 +108,8 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
     "checkEverySec": 60,              // 0 (jamais), 30, 60, 300, 600
     "limitOn": false,                 // plafond de débit global activé (bouton à côté des chiffres)
     "limitMBps": 20,                  // 1 à 10000 Mo/s, gardé quand le plafond est désactivé
-    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) … Chrome/131.0.0.0 Safari/537.36"  // une ligne, 512 caractères max.
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) … Chrome/131.0.0.0 Safari/537.36",  // une ligne, 512 caractères max.
+    "torrentLinks": "ask"             // lien vers un .torrent : ask (demander) | torrent (module torrent) | download ; magnet : toujours au module torrent
   },
   "torrents": {                       // module torrent, indépendant des téléchargements HTTP
     "dir": "C:\\Users\\moi\\Downloads\\Torrents",
@@ -150,6 +151,11 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
     "preventSleep": true,             // pas de mise en veille pendant un téléchargement
     "keepScreenOn": false             // … et écran allumé
   },
+  "updates": {                        // nouvelle version (releases GitHub), jamais installée sans clic
+    "auto": true,                     // vérifier au démarrage, puis à l'intervalle
+    "when": "daily",                  // startup | 1h | 6h | daily
+    "action": "notify"                // notify (prévenir) | download (télécharger, prête à installer)
+  },
   "journal": {
     "enabled": true,                  // journal de chaque téléchargement
     "level": "info",                  // error | warn | info | debug
@@ -157,7 +163,7 @@ Créé au premier lancement avec un état initial, puis modifié depuis l'écran
   },
   "notify": {
     "durationSec": 6,                 // 2 à 60, notifications dans l'appli
-    "events": {                       // done, error, linkDead, exists, missing, doubtful, queueDone, apiError
+    "events": {                       // done, error, linkDead, exists, torrentLink, missing, doubtful, queueDone, apiError
       "done": { "app": true, "system": true }
     }
   },
@@ -231,6 +237,19 @@ Le fichier est créé avec les droits `0600` : il contient le jeton.
 L'exe lancé avec des liens magnet ou des chemins `.torrent` en arguments les ajoute à l'onglet Torrents, comme le formulaire. Si l'appli tourne déjà, la nouvelle instance lui passe ses arguments et s'arrête : la fenêtre revient au premier plan sur l'onglet Torrents, le torrent sélectionné. Un doublon ou un refus est signalé par une notification.
 
 C'est, avec l'enregistrement des notifications Windows, la seule chose que l'appli range hors de son dossier.
+
+## Mises à jour
+
+**Réglages → À propos → Mises à jour** (`internal/update`) demande à l'API publique de GitHub la dernière release de `ze-pharaon237/win-downloader` (sans compte) : au démarrage, puis à l'intervalle `updates.when` tant que l'appli reste ouverte, même cachée, si `updates.auto` ; ou par **Vérifier maintenant**. Une nouvelle version est signalée dans l'appli (notification, icône après l'onglet Réglages qui mène à À propos), dans l'info-bulle de l'icône et dans son menu (« Nouvelle version X… », puis « Installer la version X » une fois téléchargée).
+
+Rien n'est installé sans clic (bouton **Installer**, ou menu de l'icône). Avec `updates.action = download`, le fichier est téléchargé dès qu'il est trouvé. Il arrive dans `updates\` à côté de l'exe, vérifié avec le `SHA256SUMS.txt` de la release, et y reste d'un démarrage à l'autre jusqu'à son installation ; les versions dépassées sont retirées.
+
+- **Appli installée** (`uninstall.exe` à côté de l'exe) : `ngblays-downloader-setup-X.exe /S /UPDATE [/HIDDEN] /D=<dossier>`. Le setup attend la fermeture de l'appli, ne recrée pas les raccourcis supprimés, puis la relance.
+- **Exe portable** : l'exe de la release remplace celui-ci (l'ancien devient `ngblays-downloader.exe.old`, supprimé au démarrage suivant), puis est lancé.
+
+La nouvelle version démarre avec `--updated` (et `--hidden` si la fenêtre était cachée ou réduite : elle repart dans la zone de notification). Elle attend d'abord la fin de l'ancienne (verrou d'instance unique de Wails, 30 s au plus), puis reprend les téléchargements interrompus par la mise à jour, même si « Reprendre les téléchargements interrompus » est désactivé. Pas de route dans l'API REST.
+
+Les versions publiées avant celle-ci ne savent pas se mettre à jour : leur première mise à jour se fait à la main.
 
 ## Fichier d'état : `downloads.json`
 

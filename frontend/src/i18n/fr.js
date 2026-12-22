@@ -91,6 +91,7 @@ export default {
     'state.queued': 'En attente', 'state.probing': 'Connexion…', 'state.checking': 'Vérification du raccord…',
     'state.downloading': 'Téléchargement', 'state.verifying': 'Empreinte SHA-256…', 'state.moving': 'Déplacement…',
     'state.done': 'Terminé', 'state.error': 'Erreur', 'state.paused': 'En pause', 'state.exists': 'Déjà présent',
+    'state.torrent': 'Fichier torrent', 'state.sent': '→ Torrents',
 
     // niveaux de journal
     'level.error': 'erreurs', 'level.warn': 'avertissements', 'level.info': 'informations', 'level.debug': 'détails', 'level.trace': 'trace',
@@ -102,7 +103,7 @@ export default {
     'act.delete': 'Supprimer…', 'act.leaveQueue': 'Sortir de la file',
 
     // formulaire
-    'dl.placeholder': 'Colle un ou plusieurs liens http(s)… (un par ligne)',
+    'dl.placeholder': 'Colle un ou plusieurs liens http(s) ou magnet… (un par ligne)',
     'dl.conn.tip': 'Connexions simultanées pour chaque téléchargement (1 à 32)', 'dl.conn.unit': 'conn.',
     'dl.parts.tip': 'Nombre de parties de chaque fichier au départ (1 à 256)', 'dl.parts.unit': 'parties',
     'dl.submit': 'Télécharger', 'dl.submitN': p => `Télécharger (${p.n})`,
@@ -129,6 +130,9 @@ export default {
     'card.pausedText': 'Le fichier partiel est conservé. À la reprise, le lien et le raccord sont vérifiés avant de continuer.',
     'card.exists': 'Ce fichier existe déjà',
     'card.exists.rename': 'Télécharger quand même', 'card.exists.replace': 'Remplacer le fichier', 'card.exists.show': 'Afficher',
+    'card.torrent': 'C\'est un fichier torrent', 'card.torrent.send': 'Envoyer aux torrents', 'card.torrent.download': 'Télécharger le fichier',
+    'card.torrent.hint': '« Envoyer aux torrents » l\'ajoute à l\'onglet Torrents, qui télécharge son contenu. « Télécharger le fichier » enregistre seulement le .torrent. Le choix par défaut se règle dans Réglages → Téléchargements.',
+    'card.sent': 'Envoyé aux torrents', 'card.sent.text': 'Son contenu se télécharge dans l\'onglet Torrents.', 'card.sent.go': 'Voir dans Torrents',
     'card.exists.hint': '« Télécharger quand même » enregistre une copie numérotée, « nom (2) ». « Remplacer » écrase le fichier existant à la fin du téléchargement.',
     'card.queued': p => `En attente · ${p.pos}${p.pos === 1 ? 're' : 'e'} dans la file`,
     'card.queuedText': p => `${p.n} téléchargement${s(p.n)} simultané${s(p.n)} au plus (Réglages).`,
@@ -225,7 +229,7 @@ export default {
     // notifications
     's.n.event': 'Événement', 's.n.app': 'Dans l\'appli', 's.n.system': 'Windows',
     's.n.done': 'Téléchargement terminé', 's.n.error': 'Échec (réseau, disque)', 's.n.linkDead': 'Lien mort : nouveau lien nécessaire',
-    's.n.exists': 'Fichier déjà présent : décision nécessaire', 's.n.missing': 'Fichier disparu du disque',
+    's.n.exists': 'Fichier déjà présent : décision nécessaire', 's.n.torrentLink': 'Lien torrent : à décider, ou envoyé aux torrents', 's.n.missing': 'Fichier disparu du disque',
     's.n.doubtful': 'Reprise : octets douteux re-téléchargés', 's.n.queueDone': 'Tous les téléchargements terminés',
     's.n.apiError': 'L\'API ne démarre pas (port occupé…)',
     's.n.duration': 'Durée d\'affichage dans l\'appli', 's.n.duration.sub': 'Le survol garde la notification ouverte.',
@@ -254,12 +258,34 @@ export default {
     // à propos
     's.about.app': 'Application', 's.about.version': 'Version', 's.about.mock': '(backend simulé, navigateur)',
     's.about.dir': 'Dossier de l\'appli', 's.about.open': 'Ouvrir', 's.about.settings': 'Réglages', 's.about.deploy': 'Déploiement', 's.about.forced': 'Forcés', 's.about.none': 'aucun',
+    // mises à jour (Réglages → À propos)
+    's.up.title': 'Mises à jour', 's.up.check': 'Vérifier maintenant', 's.up.notes': 'Voir les nouveautés',
+    's.up.install': 'Installer la version {v}', 's.up.downloadInstall': 'Télécharger et installer la version {v}',
+    's.up.checking': 'Recherche d\'une nouvelle version…', 's.up.downloading': 'Téléchargement de la version {v}…',
+    's.up.installing': 'Installation : l\'appli va se fermer puis revenir…',
+    's.up.available': 'Nouvelle version disponible : {v}', 's.up.ready': 'Version {v} téléchargée, prête à installer',
+    's.up.latest': 'À jour (vérifié le {when})', 's.up.never': 'Pas encore vérifié depuis le démarrage',
+    's.up.updated': 'Mise à jour installée : version {v}.',
+    's.up.installed': 'Le setup de la nouvelle version s\'installe sans fenêtre, puis relance l\'appli. Les réglages et les listes sont gardés.',
+    's.up.portable': 'Version portable : l\'exe est remplacé par celui de la nouvelle version, puis relancé. Les réglages et les listes sont gardés.',
+    's.up.unsupported': 'Installation possible seulement sous Windows.',
+    's.up.confirm': 'Des téléchargements sont en cours : ils seront mis en pause pendant la mise à jour, puis reprendront tout seuls.',
+    's.up.installAnyway': 'Installer quand même',
+    's.up.auto': 'Vérifier automatiquement', 's.up.auto.sub': 'Demande à GitHub la dernière version publiée. Elle n\'est jamais installée sans toi.',
+    's.up.when': 'Intervalle', 's.up.when.sub': 'Toujours au démarrage, puis à cet intervalle tant que l\'appli reste ouverte, même cachée.',
+    's.up.when.startup': 'Seulement au démarrage', 's.up.when.1h': 'Toutes les heures', 's.up.when.6h': 'Toutes les 6 heures', 's.up.when.daily': 'Une fois par jour',
+    's.up.action': 'Quand une nouvelle version est trouvée', 's.up.action.sub': 'Dans les deux cas, l\'installation attend ton clic.',
+    's.up.action.notify': 'Prévenir seulement', 's.up.action.download': 'La télécharger, prête à installer',
+    'up.toast.new': 'Nouvelle version {v} disponible', 'up.toast.ready': 'Version {v} prête à installer',
+    'up.toast.body': 'Réglages → À propos pour l\'installer.',
     // plafond de débit
     'lim.on': 'Plafond global : {v} Mo/s — cliquer pour le retirer', 'lim.off': 'Activer le plafond global ({v} Mo/s, réglable dans Réglages → Téléchargements)',
     'lim.fig': 'max {v}',
     'dr.limit': 'Plafond pour ce téléchargement', 'dr.limit.sub': '0 : aucun (le plafond global s\'applique toujours s\'il est actif)', 'dr.limit.unit': 'Mo/s',
     's.limit': 'Plafond de débit', 's.limit.hint': 'Partagé par toutes les connexions de tous les téléchargements. Le bouton à côté des chiffres l\'active ou le retire sans perdre la valeur. Un plafond propre à un téléchargement se règle dans son panneau Détails.',
     's.dl.limitOn': 'Plafond global activé', 's.dl.limitOn.sub': 'Limite le débit total de l\'appli.',
+    's.dl.torrentLinks': 'Liens vers un fichier .torrent', 's.dl.torrentLinks.sub': 'Collés ici, ou reçus par l\'API et l\'extension du navigateur. Les liens magnet vont toujours à l\'onglet Torrents.',
+    's.dl.torrentLinks.ask': 'Demander à chaque fois', 's.dl.torrentLinks.torrent': 'Les envoyer aux torrents', 's.dl.torrentLinks.download': 'Télécharger le fichier',
     's.net': 'Requêtes HTTP', 's.dl.ua': 'User-Agent', 's.dl.ua.sub': 'Identité envoyée aux serveurs. Celle d\'un navigateur évite les refus (403) de certains hébergeurs.', 's.dl.limit': 'Débit maximum', 's.dl.limit.sub': 'Tous téléchargements confondus.',
     // système
     's.tab.system': 'Système',
@@ -329,6 +355,7 @@ export default {
     's.sys.screen': 'Garder aussi l\'écran allumé', 's.sys.screen.sub': 'Pendant un téléchargement seulement.',
     // icône de la zone de notification
     'tray.open': 'Ouvrir', 'tray.pauseAll': 'Tout mettre en pause', 'tray.resumeAll': 'Tout reprendre', 'tray.quit': 'Quitter',
+    'tray.updateNew': 'Nouvelle version {v}…', 'tray.updateReady': 'Installer la version {v}', 'tray.update': 'Nouvelle version {v} disponible',
     'tray.idle': 'Aucun téléchargement en cours', 'tray.one': '1 téléchargement', 'tray.many': '{n} téléchargements',
   },
 };

@@ -27,7 +27,9 @@ document.querySelectorAll('[data-module]').forEach(b => {
   b.remove();
   $('#view-' + b.dataset.tab)?.remove();
 });
-const downloads = has('downloader') ? createDownloadsView($('#view-downloads'), { api, info, theme, settings }) : null;
+// openTorrent : un lien envoyé au module torrent mène à son torrent, onglet Torrents
+const downloads = has('downloader') ? createDownloadsView($('#view-downloads'), { api, info, theme, settings,
+  openTorrent: has('torrents') ? id => openDownload(id, 'torrents') : null }) : null;
 // Disposition des panneaux d'un onglet (réglage ui.layouts) : enregistrée peu après le dernier changement,
 // pour ne pas écrire le fichier à chaque cran d'une poignée.
 // Les dispositions en attente sont posées sur les réglages du moment de l'envoi, pas sur ceux d'avant.
@@ -52,7 +54,9 @@ function saveUISoon() {
 }
 const torrentsView = has('torrents') ? createTorrentsView($('#view-torrents'), { api, settings, theme, saveLayout, saveTable }) : null;
 torrentsView?.setVisible(false); // affiché par showTab
-const settingsView = createSettingsView($('#view-settings'), { api, info, settings, getTheme: () => theme,
+// téléchargements ou torrents en cours (installer une mise à jour les met en pause : confirmation)
+let dlBusy = false, trBusy = false;
+const settingsView = createSettingsView($('#view-settings'), { api, info, settings, getTheme: () => theme, busy: () => dlBusy || trBusy,
   // aperçu du thème personnalisé pendant qu'on fait glisser le sélecteur de couleur (non enregistré)
   preview: ui => { theme = applyTheme(ui); downloads?.setTheme(theme); torrentsView?.setTheme(theme); } });
 const sameJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -70,7 +74,7 @@ function applySettings(s) {
   const relang = prev.ui.lang !== s.ui.lang && setLang(s.ui.lang);
   if (prev.ui.reduceMotion !== s.ui.reduceMotion) downloads?.setReduceMotion(s.ui.reduceMotion);
   downloads?.setSettings(s);
-  if (relang) { translateDom(document); downloads?.relang(); torrentsView?.relang(); trayTexts(); tipText = ''; }
+  if (relang) { translateDom(document); downloads?.relang(); torrentsView?.relang(); trayTexts(); tipText = ''; if (lastUpd) onUpdate(lastUpd); }
   settingsView.render(s);
 }
 
@@ -78,9 +82,10 @@ function applySettings(s) {
 // l'info-bulle (« 2 téléchargements · 45 % · 31,2 Mo/s »). L'info-bulle est calculée en Go chaque
 // seconde : la page dort quand la fenêtre est cachée, justement quand l'info-bulle sert.
 function trayTexts() {
-  api.win.trayTexts?.({ open: t('tray.open'), pauseAll: t('tray.pauseAll'), resumeAll: t('tray.resumeAll'), quit: t('tray.quit') });
+  api.win.trayTexts?.({ open: t('tray.open'), pauseAll: t('tray.pauseAll'), resumeAll: t('tray.resumeAll'), quit: t('tray.quit'),
+    updateNew: t('tray.updateNew'), updateReady: t('tray.updateReady') });
   api.win.trayTipTexts?.({ idle: t('tray.idle'), one: t('tray.one'), many: t('tray.many'), pct: t('u.pct'),
-    rate: t('u.MBps'), decimal: fmtNum1(1.5).charAt(1) });
+    rate: t('u.MBps'), decimal: fmtNum1(1.5).charAt(1), update: t('tray.update') });
 }
 trayTexts();
 
@@ -106,13 +111,13 @@ function setBadge(tab, level) {
   if (!dot) { dot = document.createElement('i'); dot.className = 'tab-dot'; b.append(dot); }
   dot.classList.toggle('seed', level === 'seed');
 }
-const downloadsBadge = list => setBadge('downloads', (list || []).some(d => isActive(d.state)) ? 'on' : '');
+const downloadsBadge = list => { dlBusy = (list || []).some(d => isActive(d.state)); setBadge('downloads', dlBusy ? 'on' : ''); };
 
 api.on('settings:changed', applySettings);
 api.on('api:status', st => { info = { ...info, api: st }; downloads?.setInfo(info); settingsView.setInfo(info); });
 api.on('downloader:snapshot', data => downloads && downloadsBadge(downloads.onSnapshot(data.downloads, data.full !== false)));
 api.on('downloader:log', data => downloads?.onLog(data.entries));
-api.on('torrent:list', ev => { setBadge('torrents', ev.downloading ? 'on' : ev.seeding ? 'seed' : ''); torrentsView?.onList(ev); });
+api.on('torrent:list', ev => { trBusy = !!ev.downloading; setBadge('torrents', ev.downloading ? 'on' : ev.seeding ? 'seed' : ''); torrentsView?.onList(ev); });
 // notifications dans l'appli (le backend a déjà appliqué les réglages de chaque événement)
 api.on('notify:show', n => toast({ level: n.level, title: n.title, body: n.body, duration: n.duration,
   onClick: n.id ? () => openDownload(n.id, n.tab) : undefined }));
@@ -134,6 +139,33 @@ async function takeOpened() {
 }
 api.on('torrent:opened', takeOpened);
 takeOpened();
+
+// Nouvelle version (module update) : Réglages → À propos, icône après l'onglet Réglages (elle y
+// mène), et une notification la première fois qu'une version est trouvée (ou prête) pendant cette session.
+const openAbout = () => { showTab('settings'); settingsView.showAbout(); };
+const updBtn = $('#updBtn');
+updBtn.onclick = openAbout;
+let updToast = '', lastUpd = null;
+function onUpdate(u) {
+  if (!u) return;
+  lastUpd = u;
+  settingsView.setUpdate(u);
+  updBtn.hidden = !u.latest;
+  updBtn.classList.toggle('ready', !!u.ready);
+  if (u.latest) updBtn.title = t(u.ready ? 'up.toast.ready' : 'up.toast.new', { v: u.latest });
+  const key = u.latest ? u.latest + (u.ready ? ':ready' : '') : '';
+  if (key && key !== updToast) {
+    updToast = key;
+    toast({ level: 'info', title: t(u.ready ? 'up.toast.ready' : 'up.toast.new', { v: u.latest }), body: t('up.toast.body'),
+      duration: settings.notify.durationSec, onClick: openAbout });
+  }
+}
+if (api.update) {
+  api.on('update:changed', onUpdate);
+  api.update.status().then(onUpdate, () => { });
+}
+// menu de l'icône, « Nouvelle version… » : la fenêtre est déjà revenue au premier plan
+api.on('update:show', openAbout);
 
 // Veille de l'interface quand on ne la voit pas : fenêtre réduite ou cachée (signalé par Go, car
 // WebView2 croit la page toujours visible), ou onglet caché dans un navigateur (make ui).
@@ -161,7 +193,7 @@ if (downloads) {
   downloadsBadge(downloads.onSnapshot(await api.downloads.list()));
   api.downloads.warning().then(w => { if (w) $('#formErr').textContent = w; });
 }
-if (has('torrents')) api.torrents.list().then(ev => setBadge('torrents', ev.downloading ? 'on' : ev.seeding ? 'seed' : ''), () => { });
+if (has('torrents')) api.torrents.list().then(ev => { trBusy = !!ev.downloading; setBadge('torrents', ev.downloading ? 'on' : ev.seeding ? 'seed' : ''); }, () => { });
 // l'API n'a pas pu démarrer (port occupé…) : prévenir, selon le réglage de l'événement « apiError »
 if (info.api?.error && settings.notify.events.apiError?.app)
   toast({ level: 'error', title: t('apiErr.title'), body: t('apiErr.body', { e: info.api.error }), duration: settings.notify.durationSec });

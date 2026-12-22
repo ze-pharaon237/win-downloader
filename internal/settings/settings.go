@@ -43,6 +43,7 @@ type Settings struct {
 	Downloads Downloads `json:"downloads"`
 	Torrents  Torrents  `json:"torrents"`
 	System    System    `json:"system"`
+	Updates   Updates   `json:"updates"`
 	Journal   Journal   `json:"journal"`
 	Notify    Notify    `json:"notify"`
 	API       API       `json:"api"`
@@ -158,6 +159,7 @@ type Downloads struct {
 	LimitOn      bool   `json:"limitOn" doc:"Plafond de débit global activé (bouton à côté des chiffres)"`
 	LimitMBps    int    `json:"limitMBps" minimum:"1" maximum:"10000" doc:"Plafond de débit global, toutes connexions confondues (Mo/s). Gardé quand le plafond est désactivé"`
 	UserAgent    string `json:"userAgent" maxLength:"512" doc:"En-tête User-Agent envoyé aux serveurs ; celui d'un navigateur évite les refus (403) de certains hébergeurs"`
+	TorrentLinks string `json:"torrentLinks" enum:"ask,torrent,download" doc:"Lien vers un fichier .torrent (formulaire, API, extension) : ask = demander ; torrent = l'envoyer au module torrent ; download = le télécharger comme un autre fichier. Les liens magnet vont toujours au module torrent"`
 }
 
 // Torrents : module torrent (onglet Torrents), indépendant du downloader HTTP.
@@ -255,6 +257,14 @@ type System struct {
 	KeepScreenOn   bool `json:"keepScreenOn" doc:"Pendant un téléchargement, garder aussi l'écran allumé"`
 }
 
+// Updates : nouvelle version de l'appli, cherchée dans les releases GitHub du dépôt (internal/update).
+// Elle n'est jamais installée sans qu'on le demande.
+type Updates struct {
+	Auto   bool   `json:"auto" doc:"Vérifier sans qu'on le demande : au démarrage, puis à l'intervalle when tant que l'appli reste ouverte"`
+	When   string `json:"when" enum:"startup,1h,6h,daily" doc:"Intervalle : startup = seulement au démarrage ; 1h, 6h ; daily = une fois par jour"`
+	Action string `json:"action" enum:"notify,download" doc:"Nouvelle version trouvée : notify = prévenir ; download = la télécharger aussi, prête à installer"`
+}
+
 type Journal struct {
 	Enabled bool   `json:"enabled" doc:"Journal de chaque téléchargement (et son panneau)"`
 	Level   string `json:"level" enum:"error,warn,info,debug" doc:"Niveau de détail"`
@@ -272,7 +282,7 @@ type NotifyEvent struct {
 }
 
 // NotifyKinds : les événements qui peuvent déclencher une notification (même ordre que l'écran Réglages).
-var NotifyKinds = []string{"done", "error", "linkDead", "exists", "missing", "doubtful", "queueDone", "apiError"}
+var NotifyKinds = []string{"done", "error", "linkDead", "exists", "torrentLink", "missing", "doubtful", "queueDone", "apiError"}
 
 type API struct {
 	Enabled bool   `json:"enabled" doc:"Ouvre le port HTTP"`
@@ -330,16 +340,17 @@ func Initial(settingsPath string) Settings {
 		Downloads: Downloads{Dir: filepath.Join(home, "Downloads"), Connections: 8, Parts: 16, MaxActive: 3,
 			StateFile: filepath.Join(base, "downloads.json"),
 			BufferKiB: 1024, SyncMiB: 256, SyncDelaySec: 5, CheckEvery: 60, LimitMBps: 20,
-			UserAgent: DefaultUserAgent},
+			UserAgent: DefaultUserAgent, TorrentLinks: "ask"},
 		Torrents: Torrents{Dir: filepath.Join(home, "Downloads", "Torrents"), MaxActive: 3, AskFiles: true,
 			UpLimitKiB: 1024, SeedUntil: "ratio", SeedRatio: 1, Trackers: []string{}, TrackerLists: []string{},
 			Net:    TorrentNet{Port: randomPort(), UPnP: true, UTP: true, DHT: true, PEX: true, Encryption: "prefer"},
 			Tuning: DefaultTuning},
 		System:  System{Tray: true, StartHidden: true, ResumeOnStart: true, PreventSleep: true},
+		Updates: Updates{Auto: true, When: "daily", Action: "notify"},
 		Journal: Journal{Enabled: true, Level: "info", Dir: filepath.Join(base, "logs", "telechargements")},
 		Notify: Notify{DurationSec: 6, Events: map[string]NotifyEvent{
 			"done": {App: true, System: true}, "error": {App: true, System: true}, "linkDead": {App: true, System: true},
-			"exists": {App: true}, "missing": {App: true}, "doubtful": {App: true}, "queueDone": {}, "apiError": {App: true},
+			"exists": {App: true}, "torrentLink": {App: true, System: true}, "missing": {App: true}, "doubtful": {App: true}, "queueDone": {}, "apiError": {App: true},
 		}},
 		API: API{Enabled: true, Addr: "127.0.0.1:8787", Token: NewToken(), Docs: true},
 		Dev: Dev{TestFile: true, LogFile: filepath.Join(base, "logs", "ngblays-downloader.log"), LogLevel: "info"},
@@ -445,11 +456,19 @@ func (s Settings) validate() error {
 	if !slices.Contains([]int{0, 30, 60, 300, 600}, d.CheckEvery) {
 		bad("vérification des fichiers : 0, 30, 60, 300 ou 600 s (%d)", d.CheckEvery)
 	}
+	if !slices.Contains([]string{"ask", "torrent", "download"}, d.TorrentLinks) {
+		bad("liens torrent : ask, torrent ou download (%q)", d.TorrentLinks)
+	}
 	if d.LimitMBps < 1 || d.LimitMBps > 10000 {
 		bad("plafond de débit : entre 1 et 10000 Mo/s (%d)", d.LimitMBps)
 	}
 	if err := s.Torrents.validate(); err != nil {
 		errs = append(errs, err)
+	}
+	if u := s.Updates; !slices.Contains([]string{"startup", "1h", "6h", "daily"}, u.When) {
+		bad("mises à jour : intervalle startup, 1h, 6h ou daily (%q)", u.When)
+	} else if u.Action != "notify" && u.Action != "download" {
+		bad("mises à jour : action notify ou download (%q)", u.Action)
 	}
 	j := s.Journal
 	if !slices.Contains([]string{"error", "warn", "info", "debug"}, j.Level) {
