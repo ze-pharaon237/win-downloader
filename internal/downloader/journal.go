@@ -1,30 +1,29 @@
 package downloader
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
-	"io"
-	"os"
-	"path/filepath"
+	"database/sql"
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"ngblays-downloader/internal/core"
+	"ngblays-downloader/internal/store"
 )
 
-// Journal de chaque téléchargement : <dossier>/<id>.jsonl, une ligne JSON par événement
+// Journal de chaque téléchargement : table download_log de data.db, une ligne par événement
 // (connexion, coupure, reprise, partie prise, partage, raccord, synchronisation disque…).
+// Il est affiché dans l'appli et supprimé avec le téléchargement.
 //
 // Priorité au débit : le moteur dépose l'événement dans une file sans jamais attendre ;
 // file pleine = événement perdu (compté). Le niveau est filtré à la source : un niveau « info »
-// ne fabrique même pas les lignes « debug ». Une goroutine écrit par lots (300 ms) en ajoutant
-// au fichier (jamais réécrit, sauf pour le plafonner) et publie les nouvelles lignes à l'interface.
+// ne fabrique même pas les lignes « debug ». Une goroutine écrit par lots (300 ms), une
+// transaction par lot, et publie les nouvelles lignes à l'interface.
 
 const (
-	EventLog       = "downloader:log"
-	journalBatch   = 300 * time.Millisecond
-	journalMaxSize = 2 << 20 // au-delà, on ne garde que la dernière moitié
-	journalRead    = 1000    // lignes renvoyées à l'interface
+	EventLog     = "downloader:log"
+	journalBatch = 300 * time.Millisecond
+	journalKeep  = 5000 // lignes gardées par téléchargement
+	journalRead  = 1000 // lignes renvoyées à l'interface
 )
 
 // Niveaux du journal (du plus grave au plus détaillé).
@@ -67,26 +66,23 @@ type jline struct {
 type journal struct {
 	ch      chan jline
 	level   atomic.Int32 // -1 : désactivé
-	dir     atomic.Pointer[string]
+	db      *store.DB    // nil : rien n'est gardé (tests)
 	dropped atomic.Int64
 	emit    func(LogEvent)
 }
 
-func newJournal() *journal {
-	j := &journal{ch: make(chan jline, 8192)}
+func newJournal(db *store.DB) *journal {
+	j := &journal{ch: make(chan jline, 8192), db: db}
 	j.level.Store(-1)
-	empty := ""
-	j.dir.Store(&empty)
 	return j
 }
 
-func (j *journal) configure(on bool, level, dir string) {
+func (j *journal) configure(on bool, level string) {
 	lv := int32(parseLv(level))
 	if !on {
 		lv = -1
 	}
 	j.level.Store(lv)
-	j.dir.Store(&dir)
 }
 
 func (j *journal) enabled(lv int) bool { return j != nil && int32(lv) <= j.level.Load() }
@@ -97,14 +93,6 @@ func (j *journal) add(id string, lv, conn int, msg string) {
 	default:
 		j.dropped.Add(1)
 	}
-}
-
-func (j *journal) path(id string) string {
-	d := *j.dir.Load()
-	if d == "" {
-		return ""
-	}
-	return filepath.Join(d, id+".jsonl")
 }
 
 // run écrit par lots jusqu'à l'arrêt de l'appli (puis vide la file).
@@ -122,9 +110,7 @@ func (j *journal) run(stop <-chan struct{}) {
 		if len(batch) == 0 {
 			return
 		}
-		for id, es := range batch {
-			j.write(id, es)
-		}
+		j.write(batch)
 		if j.emit != nil {
 			j.emit(LogEvent{Entries: batch})
 		}
@@ -147,86 +133,63 @@ func (j *journal) run(stop <-chan struct{}) {
 	}
 }
 
-// write ajoute au fichier (ouvert puis refermé : Windows peut ainsi le supprimer à tout moment).
-func (j *journal) write(id string, es []Entry) {
-	p := j.path(id)
-	if p == "" {
+// write ajoute un lot (une transaction) et ne garde que les journalKeep dernières lignes des
+// téléchargements concernés.
+func (j *journal) write(batch map[string][]Entry) {
+	if j.db == nil {
 		return
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	for _, e := range es {
-		enc.Encode(e)
-	}
-	os.MkdirAll(filepath.Dir(p), 0o755)
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	err := j.db.Tx(func(tx *sql.Tx) error {
+		for id, es := range batch {
+			for _, e := range es {
+				if _, err := tx.Exec("INSERT INTO download_log(download_id, t, level, conn, msg) VALUES (?, ?, ?, ?, ?)",
+					id, e.T.Format(time.RFC3339Nano), e.L, e.C, e.M); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`DELETE FROM download_log WHERE download_id = ?1 AND id <=
+				(SELECT id FROM download_log WHERE download_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)`, id, journalKeep); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return
-	}
-	f.Write(buf.Bytes())
-	st, _ := f.Stat()
-	f.Close()
-	if st != nil && st.Size() > journalMaxSize {
-		trimFile(p, journalMaxSize/2)
+		core.Log.Warnf("journal des téléchargements : %v", err)
 	}
 }
 
-// trimFile ne garde que les derniers keep octets, à partir d'un début de ligne.
-func trimFile(p string, keep int64) {
-	b, err := tail(p, keep)
-	if err != nil {
-		return
-	}
-	if i := bytes.IndexByte(b, '\n'); i >= 0 {
-		b = b[i+1:]
-	}
-	os.WriteFile(p, b, 0o644)
-}
-
-func tail(p string, n int64) ([]byte, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	off := max(0, st.Size()-n)
-	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return nil, err
-	}
-	return io.ReadAll(f)
-}
-
-// read renvoie les dernières lignes du journal d'un téléchargement.
+// read renvoie les dernières lignes du journal d'un téléchargement, de la plus ancienne à la plus récente.
 func (j *journal) read(id string, limit int) []Entry {
-	p := j.path(id)
 	out := []Entry{}
-	if p == "" {
+	if j.db == nil {
 		return out
 	}
-	b, err := tail(p, 512<<10)
+	rows, err := j.db.Query("SELECT t, level, conn, msg FROM download_log WHERE download_id = ? ORDER BY id DESC LIMIT ?", id, limit)
 	if err != nil {
+		core.Log.Warnf("journal des téléchargements : %v", err)
 		return out
 	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
+	defer rows.Close()
+	for rows.Next() {
 		var e Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
+		var t string
+		if rows.Scan(&t, &e.L, &e.C, &e.M) == nil {
+			e.T, _ = time.Parse(time.RFC3339Nano, t)
 			out = append(out, e)
 		}
 	}
-	if len(out) > limit {
-		out = out[len(out)-limit:]
+	for a, b := 0, len(out)-1; a < b; a, b = a+1, b-1 {
+		out[a], out[b] = out[b], out[a]
 	}
 	return out
 }
 
 func (j *journal) remove(id string) {
-	if p := j.path(id); p != "" {
-		os.Remove(p)
+	if j.db == nil {
+		return
+	}
+	if _, err := j.db.Exec("DELETE FROM download_log WHERE download_id = ?", id); err != nil {
+		core.Log.Warnf("journal des téléchargements : %v", err)
 	}
 }

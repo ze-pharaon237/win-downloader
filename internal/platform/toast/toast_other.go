@@ -9,4 +9,4 @@ var errUnsupported = errors.New("notifications Windows indisponibles hors Window
 func Push(title, body, icon, payload string) error { return errUnsupported }
 
 // Hors Windows (tests, vet) : rien à nettoyer.
-func RemoveRegistration(appDir string) (int, error) { return 0, nil }
+func RemoveRegistration() (int, error) { return 0, nil }

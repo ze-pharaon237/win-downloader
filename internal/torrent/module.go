@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +37,7 @@ import (
 
 	"ngblays-downloader/internal/core"
 	"ngblays-downloader/internal/platform/shell"
+	"ngblays-downloader/internal/store"
 )
 
 const (
@@ -95,29 +97,29 @@ type item struct {
 	lastActive         time.Time     // dernier relevé avec un débit
 	maxDown            float64
 
-	meta     *Meta // nil avant les métadonnées
-	gotMeta  bool  // métadonnées traitées (nom, trackers, copie du .torrent, choix des fichiers)
-	mode     Mode
-	state    State
-	st       HandleStats
-	rate     rateWindow
-	down, up float64
+	meta      *Meta // nil avant les métadonnées
+	gotMeta   bool  // métadonnées traitées (nom, trackers, copie du .torrent, choix des fichiers)
+	metaSaved bool  // .torrent gardé en base
+	mode      Mode
+	state     State
+	st        HandleStats
+	rate      rateWindow
+	down, up  float64
 }
 
 // EngineFactory crée le moteur (NewEngine avec les réglages du moment ; un faux dans les tests).
 type EngineFactory func() (Engine, error)
 
 type Module struct {
-	cfg        func() Config
-	stateDir   string
-	newEngine  EngineFactory
-	engine     Engine
-	engineErr  string // création du moteur impossible
-	engineWarn string // moteur dégradé (base des pièces en mémoire)
-	restartMu  sync.Mutex
-	list       *trackerLister
-	svc        *Service
-	opened     openedQueue // ouverts par Windows (open.go)
+	cfg       func() Config
+	db        *store.DB // data.db ; nil : rien n'est enregistré (tests)
+	newEngine EngineFactory
+	engine    Engine
+	engineErr string // création du moteur impossible
+	restartMu sync.Mutex
+	list      *trackerLister
+	svc       *Service
+	opened    openedQueue // ouverts par Windows (open.go)
 
 	mu        sync.Mutex
 	items     []*item
@@ -131,19 +133,17 @@ type Module struct {
 	upLimit   int64
 	lastTrack []string // trackers déjà ajoutés aux torrents
 	loadErr   string
-	lastTick  time.Time // relevé précédent (durées de téléchargement et de seed)
+	saveMu    sync.Mutex          // protège saved
+	saved     map[string]savedRow // ce qui est en base (writeList)
+	lastTick  time.Time           // relevé précédent (durées de téléchargement et de seed)
 }
 
-// New : stateDir = dossier des données du module à côté de l'exe (torrents.json, meta/,
-// trackerlist.json, base des pièces). newEngine nil : aucun torrent ne peut être chargé.
-func New(stateDir string, newEngine EngineFactory, cfg func() Config) *Module {
-	m := &Module{cfg: cfg, stateDir: stateDir, newEngine: newEngine, upLimit: -1}
+// New : db = data.db (liste, .torrent, listes de trackers ; nil : rien n'est enregistré).
+// newEngine nil : aucun torrent ne peut être chargé.
+func New(db *store.DB, newEngine EngineFactory, cfg func() Config) *Module {
+	m := &Module{cfg: cfg, db: db, newEngine: newEngine, upLimit: -1, saved: map[string]savedRow{}}
 	m.svc = &Service{m: m}
-	list := ""
-	if stateDir != "" {
-		list = filepath.Join(stateDir, "trackerlist.json")
-	}
-	m.list = newTrackerLister(list, func() []string { return m.cfg().TrackerLists })
+	m.list = newTrackerLister(db, func() []string { return m.cfg().TrackerLists })
 	return m
 }
 
@@ -180,10 +180,6 @@ func (m *Module) startEngine() {
 		return
 	}
 	m.engine = e
-	m.engineWarn = ""
-	if w, ok := e.(interface{ Warning() string }); ok {
-		m.engineWarn = w.Warning()
-	}
 }
 
 // reloadLocked recharge dans le moteur les torrents qui n'y sont pas, en gardant leur état affiché
@@ -210,22 +206,65 @@ func (m *Module) noEngine() error {
 	return errNoEngine
 }
 
-// load relit torrents.json et recharge les torrents dans le moteur (créé s'il y en a).
+// load relit la liste et recharge les torrents dans le moteur (créé s'il y en a).
 func (m *Module) load() {
-	recs, err := loadState(m.statePath())
+	if m.db == nil {
+		return
+	}
+	recs, err := readRecords(m.db)
 	if len(recs) > 0 {
 		m.startEngine()
 	}
 	if err != nil { // la liste n'est pas écrasée : on n'enregistre rien tant qu'elle n'est pas relue
 		m.loadErr = err.Error()
 		core.Log.Errorf("torrents : %v", err)
+	} else if _, err := m.db.Exec("DELETE FROM torrent_meta WHERE id NOT IN (SELECT id FROM torrents)"); err != nil {
+		core.Log.Warnf("torrents : %v", err) // .torrent d'un torrent retiré avant d'avoir été enregistré
 	}
 	m.mu.Lock()
-	for _, r := range recs {
+	for i, r := range recs {
+		m.saved[r.ID] = rowOf(i, r)
 		m.items = append(m.items, m.restore(r))
 	}
 	m.changed = true
 	m.mu.Unlock()
+}
+
+// LoadImported ajoute à la liste les torrents que l'import des anciennes données (legacy.go) vient
+// d'écrire en base, à la suite de ceux qui y sont déjà.
+func (m *Module) LoadImported() {
+	if m.db == nil {
+		return
+	}
+	recs, err := readRecords(m.db)
+	if err != nil {
+		core.Log.Errorf("torrents importés : %v", err)
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	have := make(map[string]bool, len(m.items))
+	for _, it := range m.items {
+		have[it.id] = true
+	}
+	var add []record
+	for _, r := range recs {
+		if !have[r.ID] {
+			add = append(add, r)
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	m.startEngine()
+	m.saveMu.Lock()
+	for _, r := range add {
+		m.saved[r.ID] = savedRow{pos: -1} // réécrit à sa place au prochain enregistrement
+		m.items = append(m.items, m.restore(r))
+	}
+	m.saveMu.Unlock()
+	m.scheduleLocked(m.cfg())
+	m.dirty, m.changed = true, true
 }
 
 // restore recharge un torrent enregistré : depuis sa copie du .torrent si elle existe, sinon son magnet.
@@ -238,8 +277,12 @@ func (m *Module) restore(r record) *item {
 		return it
 	}
 	src := Source{Magnet: r.Magnet, Dir: r.Dir}
-	if b, err := os.ReadFile(m.metaPath(r.ID)); err == nil {
-		src.Meta = b
+	if m.db != nil {
+		b, err := readMeta(m.db, r.ID)
+		if err != nil {
+			core.Log.Warnf("torrent %s : .torrent gardé illisible : %v", r.ID, err)
+		}
+		src.Meta, it.metaSaved = b, b != nil
 	}
 	h, _, err := m.engine.Add(src)
 	if err != nil {
@@ -555,8 +598,10 @@ func (m *Module) remove(id string, deleteFiles bool) error {
 		}
 	}
 	m.items = slices.DeleteFunc(m.items, func(x *item) bool { return x == it })
-	if err := os.Remove(m.metaPath(id)); err != nil && !os.IsNotExist(err) {
-		core.Log.Warnf("torrent %s : %v", id, err)
+	if m.db != nil { // la ligne de la liste part au prochain enregistrement ; le .torrent tout de suite
+		if _, err := m.db.Exec("DELETE FROM torrent_meta WHERE id = ?", id); err != nil {
+			core.Log.Warnf("torrent %s : %v", id, err)
+		}
 	}
 	m.scheduleLocked(m.cfg())
 	m.dirty, m.changed = true, true
@@ -614,10 +659,10 @@ func (it *item) record() record {
 
 func secs(s float64) time.Duration { return time.Duration(max(0, s) * float64(time.Second)) }
 
-// save enregistre la liste (et la copie des .torrent pas encore gardés).
+// save enregistre ce qui a changé dans la liste.
 func (m *Module) save() {
 	m.mu.Lock()
-	if m.loadErr != "" || m.stateDir == "" {
+	if m.loadErr != "" || m.db == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -627,9 +672,64 @@ func (m *Module) save() {
 	}
 	m.dirty, m.savedAt = false, time.Now()
 	m.mu.Unlock()
-	if err := saveState(m.statePath(), recs); err != nil {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	if err := writeList(m.db, m.saved, recs); err != nil {
 		core.Log.Errorf("torrents : %v", err)
 	}
+}
+
+// torrentFile : le .torrent d'un torrent et le nom à lui donner.
+func (m *Module) torrentFile(id string) ([]byte, string, error) {
+	m.mu.Lock()
+	it, err := m.find(id)
+	var b []byte
+	name := id
+	if err == nil {
+		if it.name != "" {
+			name = it.name
+		}
+		if it.h != nil {
+			b = it.h.MetaBytes()
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return nil, "", err
+	}
+	if len(b) == 0 && m.db != nil {
+		if b, err = readMeta(m.db, id); err != nil {
+			return nil, "", err
+		}
+	}
+	if len(b) == 0 {
+		return nil, "", fmt.Errorf("%w : métadonnées pas encore reçues", errConflict)
+	}
+	return b, safeFileName(name) + ".torrent", nil
+}
+
+// safeFileName : nom utilisable sous Windows (caractères interdits remplacés).
+func safeFileName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return '_'
+		}
+		return r
+	}, s)
+	s = strings.TrimRight(s, ". ")
+	if s == "" {
+		return "torrent"
+	}
+	return s
+}
+
+// saveTorrentFile écrit le .torrent d'un torrent dans path (« Enregistrer le .torrent »).
+func (m *Module) saveTorrentFile(id, path string) error {
+	b, _, err := m.torrentFile(id)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
 }
 
 // Busy : un torrent télécharge ou cherche ses métadonnées (empêcher la mise en veille). Le seed seul
@@ -776,6 +876,22 @@ func (m *Module) Routes(h core.HTTP) {
 			return &trackersOut{Body: t}, nil
 		})
 
+	type torrentFileOut struct {
+		ContentType        string `header:"Content-Type"`
+		ContentDisposition string `header:"Content-Disposition"`
+		Body               []byte
+	}
+	huma.Register(api, op("get-torrent-file", http.MethodGet, "/api/torrents/{id}/torrent", "Fichier .torrent d'un torrent",
+		"Les métadonnées du torrent (application/x-bittorrent). 409 avant leur arrivée.", 0),
+		func(_ context.Context, in *idPath) (*torrentFileOut, error) {
+			b, name, err := m.torrentFile(in.ID)
+			if err != nil {
+				return nil, httpErr(err)
+			}
+			return &torrentFileOut{ContentType: "application/x-bittorrent",
+				ContentDisposition: mime.FormatMediaType("attachment", map[string]string{"filename": name}), Body: b}, nil
+		})
+
 	type listsOut struct{ Body TrackerLists }
 	huma.Register(api, op("get-tracker-lists", http.MethodGet, "/api/torrents/trackerlists", "Lire les listes de trackers",
 		"Trackers lus sur les pages réglées dans torrents.trackerLists (copie locale).", 0),
@@ -820,6 +936,18 @@ func (s *Service) Reveal(id string) error {
 	}
 	return shell.OpenDir(p)
 }
+
+// TorrentFileName : nom proposé pour « Enregistrer le .torrent » ("" avant les métadonnées).
+func (s *Service) TorrentFileName(id string) string {
+	_, name, err := s.m.torrentFile(id)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+// SaveTorrentFile écrit le .torrent d'un torrent dans path (choisi par l'utilisateur).
+func (s *Service) SaveTorrentFile(id, path string) error { return s.m.saveTorrentFile(id, path) }
 
 // TakeOpened : torrents ouverts par Windows (fichier .torrent, lien magnet:) pas encore montrés, retirés
 // de l'attente. L'interface l'appelle en arrivant et à chaque événement torrent:opened.

@@ -185,13 +185,12 @@ Icône de l'exe à côté de l'horloge (`internal/platform/tray`). Clic : la fen
 
 ## Écran Réglages
 
-Onglets à gauche : **Thème · Visualiseur · Affichage (dont la langue) · Téléchargements (dont le plafond de débit) · Système (zone de notification, démarrage, mise en veille) · Journal · Notifications · API · Dev · À propos**. L'onglet Dev n'existe que si `config.ini` contient `onglet_dev = true`. **À propos** affiche le dossier de l'appli (réglages, liste, journaux, profil WebView2) avec un bouton **Ouvrir** qui l'ouvre dans l'Explorateur, puis les **mises à jour** : état (événement `update:changed`), **Vérifier maintenant**, **Voir les nouveautés**, **Installer** (avec des téléchargements en cours, une confirmation dit qu'ils seront mis en pause puis repris) et les réglages de la vérification automatique. Voir [configuration.md](configuration.md#mises-à-jour).
+Onglets à gauche : **Thème · Visualiseur · Affichage (dont la langue) · Téléchargements (dont le plafond de débit) · Système (zone de notification, démarrage, mise en veille) · Journal · Notifications · API · Dev · À propos**. L'onglet Dev n'existe que si `settings.json` contient `"dev": { "enabled": true }`. **À propos** affiche le dossier de l'appli (réglages, `data.db`, journaux, profil WebView2) et le chemin de `data.db` avec un bouton **Ouvrir** qui l'ouvre dans l'Explorateur, puis les **mises à jour** : état (événement `update:changed`), **Vérifier maintenant**, **Voir les nouveautés**, **Installer** (avec des téléchargements en cours, une confirmation dit qu'ils seront mis en pause puis repris) et les réglages de la vérification automatique. Voir [configuration.md](configuration.md#mises-à-jour).
 
 - Chaque champ texte, nombre et chemin a un bouton **Par défaut**, grisé quand la valeur est déjà celle par défaut (l'infobulle montre la valeur rétablie). Les valeurs par défaut viennent du backend (`settings.Service.Defaults`). Pas de bouton sur les interrupteurs oui/non, ni sur le jeton (« Régénérer »).
-- Un réglage imposé par la section `[forcer]` de `config.ini` porte un badge **forcé**.
 - Les listes déroulantes (tampon, seuil d'écriture, vérification des fichiers) bornent les valeurs à des choix raisonnables.
 - **Notifications** : un tableau, une ligne par événement, une case « Dans l'appli » et une case « Windows ». Durée d'affichage dans l'appli, bouton « Retirer l'enregistrement Windows ».
-- **Dev** : fichier de test, fichier et niveau du journal technique (`ngblays-downloader.log`).
+- **Dev** : fichier de test, niveau du journal technique (`logs\app-AAAA-MM-JJ.log`), journal détaillé des torrents.
 
 ## Langues
 

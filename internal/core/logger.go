@@ -10,11 +10,13 @@ import (
 	"time"
 )
 
-// Journal technique de l'appli (Wails + backend) : logs/ngblays-downloader.log par défaut.
-// Différent du journal de chaque téléchargement (module downloader).
+// Journal technique de l'appli (Wails + backend) : logs\app-AAAA-MM-JJ.log à côté de l'exe, un
+// fichier par jour (date de la ligne), gardé LogKeepDays jours, sans taille maximale. Le dossier
+// n'est pas réglable : on sait toujours où chercher. Différent du journal de chaque téléchargement
+// (module downloader, dans data.db).
 //
 // Log ne bloque jamais : la ligne est déposée dans une file lue par une goroutine d'écriture ;
-// si la file est pleine, la ligne est perdue (et comptée). Fichier, niveau : changeables à chaud.
+// si la file est pleine, la ligne est perdue (et comptée). Le niveau est changeable à chaud.
 
 type Level int32
 
@@ -38,14 +40,15 @@ func ParseLevel(s string) (Level, bool) {
 	return LevelInfo, false
 }
 
-const maxLogSize = 10 << 20 // au-delà : ngblays-downloader.log devient ngblays-downloader.log.1 (une seule archive)
+// LogKeepDays : un journal plus ancien est supprimé (au démarrage, puis à chaque changement de jour).
+const LogKeepDays = 60
 
 type Logger struct {
 	level   atomic.Int32
 	ch      chan string
 	dropped atomic.Int64
-	mu      sync.Mutex // protège path
-	path    string
+	mu      sync.Mutex // protège dir
+	dir     string
 }
 
 // Log est le journal technique de l'appli, utilisable depuis tous les modules.
@@ -58,19 +61,54 @@ func newLogger() *Logger {
 	return l
 }
 
-// Configure change le fichier et le niveau (appelé au démarrage et à chaque changement de réglages).
-func (l *Logger) Configure(path string, level Level) error {
+// Configure : dossier des journaux (logs\ à côté de l'exe) et niveau. Appelé au démarrage, puis à
+// chaque changement de niveau.
+func (l *Logger) Configure(dir string, level Level) error {
 	l.level.Store(int32(level))
-	if path == "" {
+	if dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	l.mu.Lock()
-	l.path = path
+	l.dir = dir
 	l.mu.Unlock()
 	return nil
+}
+
+// LogFileName : journal technique du jour day (AAAA-MM-JJ).
+func LogFileName(day string) string { return "app-" + day + ".log" }
+
+// PruneLogs supprime les journaux de plus de LogKeepDays jours dans dir : app-AAAA-MM-JJ.log d'après
+// leur nom, les autres fichiers .log ou .jsonl (anciennes versions, journal du moteur) d'après leur
+// date de modification. Les -etat.txt du journal du moteur suivent leur .jsonl.
+func PruneLogs(dir string, now time.Time) {
+	limit := now.AddDate(0, 0, -LogKeepDays)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() {
+			continue
+		}
+		var when time.Time
+		if day, ok := strings.CutPrefix(name, "app-"); ok && strings.HasSuffix(day, ".log") {
+			when, _ = time.ParseInLocation("2006-01-02", strings.TrimSuffix(day, ".log"), time.Local)
+		}
+		if when.IsZero() {
+			if !strings.Contains(name, ".log") && !strings.HasSuffix(name, ".jsonl") && !strings.HasSuffix(name, "-etat.txt") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			when = info.ModTime()
+		}
+		if when.Before(limit) {
+			os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 func (l *Logger) Enabled(lv Level) bool { return int32(lv) >= l.level.Load() }
@@ -114,15 +152,16 @@ func (l *Logger) Flush() {
 
 func (l *Logger) writer() {
 	var f *os.File
-	var open string
-	var size int64
+	var open string // chemin du fichier ouvert
 	for line := range l.ch {
 		l.mu.Lock()
-		path := l.path
+		dir := l.dir
 		l.mu.Unlock()
-		if path == "" {
+		if dir == "" {
 			continue // pas encore configuré : rien n'est écrit (la file se vide)
 		}
+		day := line[:10] // date de la ligne : une ligne écrite juste après minuit reste dans son jour
+		path := filepath.Join(dir, LogFileName(day))
 		if path != open || f == nil {
 			if f != nil {
 				f.Close()
@@ -134,20 +173,12 @@ func (l *Logger) writer() {
 				continue
 			}
 			open = path
-			if st, err := f.Stat(); err == nil {
-				size = st.Size()
-			}
+			PruneLogs(dir, time.Now())
 		}
 		if n := l.dropped.Swap(0); n > 0 {
 			line = fmt.Sprintf("%s WARN  %d ligne(s) du journal perdue(s) (écriture trop lente)\r\n%s",
 				time.Now().Format("2006-01-02 15:04:05.000"), n, line)
 		}
-		n, _ := f.WriteString(line)
-		size += int64(n)
-		if size > maxLogSize {
-			f.Close()
-			os.Rename(path, path+".1")
-			f, open, size = nil, "", 0
-		}
+		f.WriteString(line)
 	}
 }

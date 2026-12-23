@@ -52,8 +52,8 @@ func torrentServer(t *testing.T) *httptest.Server {
 }
 
 func torrentModule(t *testing.T, dir, mode string, f *fakeTorrents) *Module {
-	cfg := Config{Dir: dir, Connections: 2, Parts: 2, MaxActive: 2, StateFile: filepath.Join(dir, "state.json"), TorrentLinks: mode}
-	m := New(func() Config { return cfg })
+	cfg := Config{Dir: dir, Connections: 2, Parts: 2, MaxActive: 2, TorrentLinks: mode}
+	m := New(testDB(t, dir), func() Config { return cfg })
 	if f != nil {
 		m.SetTorrent(f.add)
 	}

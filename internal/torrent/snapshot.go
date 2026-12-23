@@ -59,7 +59,7 @@ type ListEvent struct {
 	Down        float64 `json:"down" doc:"Réception totale"`
 	Up          float64 `json:"up" doc:"Envoi total"`
 	Error       string  `json:"error,omitempty" doc:"torrents.json illisible : la liste n'est pas enregistrée tant qu'il n'est pas corrigé"`
-	Warn        string  `json:"warn,omitempty" doc:"Base des pièces vérifiées impossible à ouvrir (exe dans un dossier réseau…) : progression non gardée, chaque reprise revérifie les fichiers"`
+	Warn        string  `json:"warn,omitempty" doc:"data.db sur un partage réseau (essais), ouverte sans verrou"`
 }
 
 // FileRow : un fichier d'un torrent.
@@ -163,7 +163,7 @@ func (m *Module) rows() []Row { return m.listEvent().Torrents }
 func (m *Module) listEvent() ListEvent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ev := ListEvent{Torrents: make([]Row, 0, len(m.items)), Error: m.loadErr, Warn: m.engineWarn}
+	ev := ListEvent{Torrents: make([]Row, 0, len(m.items)), Error: m.loadErr, Warn: m.db.Warning()}
 	q := 0
 	for _, it := range m.items {
 		pos := 0

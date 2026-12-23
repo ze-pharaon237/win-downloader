@@ -178,6 +178,16 @@ export function createTorrentsView(el, { api, settings, theme: th0, saveLayout, 
 
   // action sur un torrent : l'erreur s'affiche sous le formulaire
   const act = async f => { showErr(''); try { await f(); refreshList(); } catch (e) { showErr(e); } };
+  // « Enregistrer le .torrent… » : proposé dans le dossier du torrent, sous son nom
+  async function saveTorrent(r) {
+    showErr('');
+    try {
+      const name = await api.torrents.torrentFileName(r.id);
+      if (!name) { showErr(t('trs.noMeta')); return; }
+      const p = await api.pickFile(t('trs.saveTorrent.title'), (r.dir ? r.dir + '\\' : '') + name, 'torrent');
+      if (p) await api.torrents.saveTorrentFile(r.id, p);
+    } catch (e) { showErr(e); }
+  }
 
   // ---------- sélection ----------
   function select(id) {
@@ -231,6 +241,7 @@ export function createTorrentsView(el, { api, settings, theme: th0, saveLayout, 
         popMenu(rect, [
           [t('trs.copyMagnet'), () => copy(r.magnet, t('trs.copied'), r.name)],
           [t('trs.copyHash'), () => copy(r.id, t('trs.hashCopied'), r.id)],
+          [t('trs.saveTorrent'), () => saveTorrent(r)],
           null,
           [t('trs.showFiles'), () => layout.show('files')],
           [t('trs.showGeneral'), () => layout.show('general')],
@@ -616,7 +627,7 @@ export function createTorrentsView(el, { api, settings, theme: th0, saveLayout, 
     }
     for (const id of hist.keys()) if (!byId.has(id)) { hist.delete(id); lastSample.delete(id); }
     $('#trsTot').innerHTML = rows.length ? `<span title="${esc(t('trs.f.down'))}">↓ ${esc(rate0(ev.down))}</span><span title="${esc(t('trs.f.up'))}">↑ ${esc(rate0(ev.up))}</span>` : '';
-    const warns = [ev.error && t('trs.loadErr', { e: ev.error }), ev.warn && t('trs.memBase', { e: ev.warn })].filter(Boolean);
+    const warns = [ev.error && t('trs.loadErr', { e: ev.error }), ev.warn && ev.warn].filter(Boolean);
     $('#trsWarn').hidden = !warns.length;
     $('#trsWarn').textContent = warns.join('\n');
     // sélection : gardée si le torrent existe encore, sinon le premier

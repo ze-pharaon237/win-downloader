@@ -12,6 +12,7 @@
 //	instance   attendre la fin de l'instance précédente (relance après une mise à jour)
 //	keepawake  demande d'alimentation (empêcher la mise en veille)
 //	proc       mesures du processus (temps CPU)
+//	netpath    chemin sur un partage réseau (UNC, lecteur réseau)
 //	mainwin    fenêtre principale : handle, réduite ou cachée (veille de l'interface)
 //	shell      ouvrir un fichier, un dossier, afficher un fichier dans l'Explorateur, lancer un programme
 //	shellicon  icônes et miniatures de fichiers fournies par le shell

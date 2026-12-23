@@ -3,7 +3,7 @@
 // Une valeur refusée (dossier impossible à créer, port occupé…) affiche l'erreur et ne change rien.
 //
 // Les champs sont décrits par leur chemin dans settings.json (data-path) : un seul câblage générique
-// pour l'enregistrement, le bouton « Par défaut » et le badge « forcé » (valeur imposée par config.ini).
+// pour l'enregistrement et le bouton « Par défaut ».
 // Tous les textes passent par t() (frontend/src/i18n) : clés « s.… ».
 import { toast } from '../core/toast.js';
 import { VISUALIZERS } from '../visualizers/index.js';
@@ -49,8 +49,6 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
   }
 
   // ---------- briques ----------
-  const forced = p => (inf.forced || []).includes(p)
-    ? `<span class="forced" title="${esc(t('s.forced.tip'))}">${t('s.forced')}</span>` : '';
   const reset = p => {
     if (!defaults) return '';
     const v = get(defaults, p), same = v === get(cur, p), shown = esc(String(v) || t('s.empty'));
@@ -58,7 +56,7 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
   };
   // libellé et explication d'un champ : clés « <k> » et « <k>.sub »
   // withReset = false : pas de bouton « Par défaut » (valeur par défaut tirée au hasard, comme le port des torrents)
-  const row = (p, k, ctl, withReset = true) => `<div class="frow"><div class="fl"><b>${t(k)}${forced(p)}</b><small>${t(k + '.sub')}</small></div>
+  const row = (p, k, ctl, withReset = true) => `<div class="frow"><div class="fl"><b>${t(k)}</b><small>${t(k + '.sub')}</small></div>
     <div class="fc">${ctl}${withReset ? reset(p) : ''}</div></div>`;
   const pathRow = (p, k, kind, ph = '') => row(p, k,
     `<input class="path" data-path="${p}" data-type="str" value="${esc(get(cur, p))}" spellcheck="false" placeholder="${esc(ph)}">
@@ -68,7 +66,7 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
   const selRow = (p, k, opts, type = 'num', extra = '') => row(p, k,
     `<select class="sel" data-path="${p}" data-type="${type}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(get(cur, p)) ? 'selected' : ''}>${l}</option>`).join('')}</select>${extra}`);
   const toggle = (p, k, subP) => `<label class="toggle"><input type="checkbox" data-path="${p}" data-type="bool" ${get(cur, p) ? 'checked' : ''}><span class="tg"></span>
-    <span><b>${t(k)}${forced(p)}</b><br><small>${t(k + '.sub', subP)}</small></span></label>`;
+    <span><b>${t(k)}</b><br><small>${t(k + '.sub', subP)}</small></span></label>`;
   const levels = ks => ks.map(k => [k, t('level.' + k + '.long')]);
   const floatRow = (p, k, min, max, step) => row(p, k,
     `<input class="num" type="number" data-path="${p}" data-type="float" value="${get(cur, p)}" min="${min}" max="${max}" step="${step}"><span class="range">${t('s.range', { min, max })}</span>`);
@@ -157,7 +155,6 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
           ${numRow('downloads.maxActive', 's.dl.maxActive', 1, 16)}
           ${numRow('downloads.connections', 's.dl.connections', 1, 32)}
           ${numRow('downloads.parts', 's.dl.parts', 1, 256)}
-          ${pathRow('downloads.stateFile', 's.dl.state', 'json')}
           ${selRow('downloads.checkEverySec', 's.dl.check',
             [[0, t('s.every.never')], [30, t('s.every.30s')], [60, t('s.every.1m')], [300, t('s.every.5m')], [600, t('s.every.10m')]])}
           ${(inf.modules || []).includes('torrents') ? selRow('downloads.torrentLinks', 's.dl.torrentLinks',
@@ -203,10 +200,10 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
         <h3>${t('s.tr.trackers')}</h3>
         <p class="hint">${t('s.tr.trackers.hint')}</p>
         <div class="form">
-          <div class="frow frow-top"><div class="fl"><b>${t('s.tr.list')}${forced('torrents.trackers')}</b><small>${t('s.tr.list.sub')}</small></div>
+          <div class="frow frow-top"><div class="fl"><b>${t('s.tr.list')}</b><small>${t('s.tr.list.sub')}</small></div>
             <div class="fc"><textarea class="path lines" data-path="torrents.trackers" data-type="lines" rows="5" spellcheck="false"
               placeholder="udp://tracker.example.org:1337/announce">${esc((r.trackers || []).join('\n'))}</textarea></div></div>
-          <div class="frow frow-top"><div class="fl"><b>${t('s.tr.url')}${forced('torrents.trackerLists')}</b><small>${t('s.tr.url.sub')}</small></div>
+          <div class="frow frow-top"><div class="fl"><b>${t('s.tr.url')}</b><small>${t('s.tr.url.sub')}</small></div>
             <div class="fc"><textarea class="path lines" data-path="torrents.trackerLists" data-type="urls" rows="3" spellcheck="false"
               placeholder="https://…/trackers_best.txt">${esc((r.trackerLists || []).join('\n'))}</textarea>
               <button class="btn" data-act="tlist" ${(r.trackerLists || []).length && !tlists?.lists?.some(l => l.busy) ? '' : 'disabled'}>${t('s.tr.url.refresh')}</button></div></div>
@@ -278,14 +275,13 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
         <div class="stack">${toggle('journal.enabled', 's.journal.enabled')}</div>
         <div class="form">
           ${selRow('journal.level', 's.journal.level', levels(['error', 'warn', 'info', 'debug']), 'str')}
-          ${pathRow('journal.dir', 's.journal.dir', 'dir')}
         </div>`;
     },
     notify() {
       const ev = cur.notify.events;
       return `<h2>${t('s.tab.notify')}</h2>
         <table class="ntable"><thead><tr><th>${t('s.n.event')}</th><th>${t('s.n.app')}</th><th>${t('s.n.system')}</th></tr></thead><tbody>
-          ${NOTIFY.map(k => `<tr><td>${t('s.n.' + k)}${forced('notify.events.' + k + '.app') || forced('notify.events.' + k + '.system')}</td>
+          ${NOTIFY.map(k => `<tr><td>${t('s.n.' + k)}</td>
             <td><label class="cb"><input type="checkbox" data-path="notify.events.${k}.app" data-type="bool" ${ev[k]?.app ? 'checked' : ''}><span></span></label></td>
             <td><label class="cb"><input type="checkbox" data-path="notify.events.${k}.system" data-type="bool" ${ev[k]?.system ? 'checked' : ''}><span></span></label></td></tr>`).join('')}
         </tbody></table>
@@ -306,7 +302,7 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
         </div>
         <div class="form">
           ${row('api.addr', 's.api.addr', `<input class="path mono" data-path="api.addr" data-type="str" value="${esc(a.addr)}" spellcheck="false">`)}
-          <div class="frow"><div class="fl"><b>${t('s.api.token')}${forced('api.token')}</b><small>${t('s.api.token.sub')}</small></div>
+          <div class="frow"><div class="fl"><b>${t('s.api.token')}</b><small>${t('s.api.token.sub')}</small></div>
             <div class="fc"><input class="path mono" data-path="api.token" data-type="str" type="${showToken ? 'text' : 'password'}" value="${esc(a.token)}" spellcheck="false">
               <button class="btn" data-tok="show">${t(showToken ? 's.api.hide' : 's.api.show')}</button><button class="btn" data-tok="copy">${t('common.copy')}</button><button class="btn" data-tok="new">${t('s.api.regen')}</button></div></div>
         </div>
@@ -323,7 +319,6 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
         </div>
         <h3>${t('s.dev.log')}</h3>
         <div class="form">
-          ${pathRow('dev.logFile', 's.dev.logFile', 'log')}
           ${selRow('dev.logLevel', 's.dev.logLevel', levels(['error', 'warn', 'info', 'debug', 'trace']), 'str')}
         </div>`;
     },
@@ -334,8 +329,7 @@ export function createSettingsView(el, { api, info, settings, preview, getTheme,
           <dt>${t('s.about.version')}</dt><dd>${esc(inf.version)}${api.mock ? ' ' + t('s.about.mock') : ''}</dd>
           <dt>${t('s.about.dir')}</dt><dd><span class="mono">${esc(inf.appDir || '')}</span> <button class="btn" data-act="appdir">${t('s.about.open')}</button></dd>
           <dt>${t('s.about.settings')}</dt><dd class="mono">${esc(inf.settingsPath || '')}</dd>
-          <dt>${t('s.about.deploy')}</dt><dd class="mono">${esc(inf.configPath || '')}</dd>
-          <dt>${t('s.about.forced')}</dt><dd class="mono">${(inf.forced || []).length ? (inf.forced || []).map(esc).join(', ') : t('s.about.none')}</dd>
+          <dt>${t('s.about.data')}</dt><dd class="mono">${esc(inf.dataPath || '')}</dd>
         </dl>
         ${updatePane()}`;
     },

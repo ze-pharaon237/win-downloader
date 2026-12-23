@@ -26,7 +26,6 @@ export default {
     'trs.pick': 'Fichier .torrent…', 'trs.pick.title': 'Choisir un fichier .torrent',
     'trs.add': 'Ajouter', 'trs.paused': 'en pause', 'trs.paused.tip': 'Ajouter le torrent sans le démarrer',
     'trs.loadErr': 'Liste des torrents illisible ({e}) : elle ne sera pas enregistrée tant que le fichier n\'est pas corrigé.',
-    'trs.memBase': 'Base des pièces vérifiées impossible à ouvrir ({e}) : la progression n\'est pas gardée et chaque reprise revérifie les fichiers. Arrive quand l\'appli est lancée depuis un dossier réseau (\\\\wsl.localhost…).',
     'trs.noSel': 'Sélectionnez un torrent dans la liste.',
     'trs.list.empty': 'Aucun torrent. Collez un lien magnet ci-dessus, ou choisissez un fichier .torrent.',
     'trs.list.sum': p => `${p.n} torrent${s(p.n)} · ${p.a} actif${s(p.a)} · ${p.s} en seed`,
@@ -35,6 +34,7 @@ export default {
     'trs.copyMagnet': 'Copier le lien magnet', 'trs.copied': 'Lien magnet copié',
     'trs.recheck': 'Vérifier les fichiers', 'trs.reveal': 'Ouvrir le dossier', 'trs.more': 'Plus d\'actions',
     'trs.copyHash': 'Copier l\'empreinte', 'trs.hashCopied': 'Empreinte copiée', 'trs.showFiles': 'Choisir les fichiers…', 'trs.showGeneral': 'Détails…',
+    'trs.saveTorrent': 'Enregistrer le .torrent…', 'trs.saveTorrent.title': 'Enregistrer le fichier .torrent', 'trs.noMeta': 'Métadonnées pas encore reçues : pas de .torrent à enregistrer.',
     'trs.yesterday': 'hier, {t}',
     'trs.c.acts': 'Actions', 'trs.c.received': 'Reçu', 'trs.c.left': 'Reste', 'trs.c.total': 'Taille totale', 'trs.c.uploaded': 'Envoyé',
     'trs.c.wasted': 'Gâché', 'trs.c.known': 'Réserve', 'trs.c.avgDown': 'Récep. moy.', 'trs.c.avgUp': 'Envoi moy.', 'trs.c.maxDown': 'Récep. max',
@@ -84,7 +84,7 @@ export default {
     'lay.reset': 'Disposition par défaut', 'lay.drop': 'Déposer ici',
     'lay.handle': 'Glisser pour redimensionner ; double-clic : taille par défaut',
     'apiErr.title': 'L\'API ne démarre pas',
-    'apiErr.body': '{e} — Réglages → API, ou [forcer] dans config.ini.',
+    'apiErr.body': '{e} — Réglages → API, ou api.addr dans settings.json (appli fermée).',
     'toast.notSaved': 'Réglage non enregistré', 'toast.actionFailed': 'Action impossible',
 
     // états d'un téléchargement
@@ -174,8 +174,6 @@ export default {
     's.tab.theme': 'Thème', 's.tab.viz': 'Visualiseur', 's.tab.display': 'Affichage', 's.tab.downloads': 'Téléchargements',
     's.tab.journal': 'Journal', 's.tab.notify': 'Notifications', 's.tab.api': 'API', 's.tab.about': 'À propos',
     's.defaultsErr': 'Valeurs par défaut indisponibles : {e}',
-    's.forced': 'forcé',
-    's.forced.tip': 'Valeur imposée au démarrage par config.ini (section [forcer]). La modifier ici reprend la main jusqu\'au prochain démarrage.',
     's.reset': 'Par défaut', 's.reset.same': 'Déjà la valeur par défaut : ', 's.reset.to': 'Remettre : ', 's.empty': '(vide)',
     's.browse': 'Parcourir…', 's.range': '{min} à {max}', 's.pickDir': 'Choisir un dossier', 's.pickFile': 'Choisir un fichier',
 
@@ -212,7 +210,6 @@ export default {
     's.dl.maxActive': 'Téléchargements simultanés', 's.dl.maxActive.sub': 'Les suivants attendent dans la file.',
     's.dl.connections': 'Connexions par téléchargement', 's.dl.connections.sub': 'Valeur proposée dans le formulaire ; modifiable pour chaque téléchargement.',
     's.dl.parts': 'Parties du fichier', 's.dl.parts.sub': 'Découpage initial. Les connexions prennent les parties dans l\'ordre, puis s\'entraident à la fin.',
-    's.dl.state': 'Fichier d\'état', 's.dl.state.sub': 'Liste des téléchargements (JSON), relue au démarrage pour reprendre les fichiers inachevés.',
     's.dl.check': 'Vérification des fichiers', 's.dl.check.sub': 'Au démarrage puis à cet intervalle, vérifie que les fichiers téléchargés (et les fichiers partiels en pause) existent encore. Un fichier disparu est seulement signalé.',
     's.every.never': 'Jamais', 's.every.30s': 'Toutes les 30 s', 's.every.1m': 'Toutes les minutes', 's.every.5m': 'Toutes les 5 min', 's.every.10m': 'Toutes les 10 min',
     's.disk': 'Écriture sur le disque',
@@ -222,9 +219,8 @@ export default {
     's.dl.syncDelay': 'Délai maximum', 's.dl.syncDelay.sub': 'Écriture forcée au plus tard après ce délai, même si le volume n\'est pas atteint. Toujours aussi à la pause et à la fin.',
 
     // journal
-    's.journal.enabled': 'Journal activé', 's.journal.enabled.sub': 'Connexions, coupures, reprises, parties, partages, raccords, écritures forcées… Affiché sous le panneau des connexions.',
+    's.journal.enabled': 'Journal activé', 's.journal.enabled.sub': 'Connexions, coupures, reprises, parties, partages, raccords, écritures forcées… Affiché sous le panneau des connexions. Gardé dans data.db (5 000 dernières lignes par téléchargement), supprimé avec sa ligne.',
     's.journal.level': 'Niveau de détail', 's.journal.level.sub': 'Filtré à la source : un niveau bas ne coûte rien au téléchargement.',
-    's.journal.dir': 'Dossier des journaux', 's.journal.dir.sub': 'Un fichier par téléchargement (&lt;id&gt;.jsonl), supprimé avec sa ligne. Plafonné à 2 Mo.',
 
     // notifications
     's.n.event': 'Événement', 's.n.app': 'Dans l\'appli', 's.n.system': 'Windows',
@@ -249,15 +245,14 @@ export default {
     's.api.openDocs': 'Ouvrir la documentation',
 
     // Dev
-    's.dev.hint': 'Onglet affiché parce que config.ini contient <span class="mono">onglet_dev = true</span>. Avec <span class="mono">false</span>, ces réglages sont conservés mais plus appliqués : pas de fichier de test, journal technique limité aux avertissements et erreurs (dans le fichier par défaut).',
+    's.dev.hint': 'Onglet affiché parce que settings.json contient <span class="mono">"dev": { "enabled": true }</span> (à changer dans le fichier, appli fermée). Avec <span class="mono">false</span>, ces réglages sont conservés mais plus appliqués : pas de fichier de test, journal technique limité aux avertissements et erreurs.',
     's.dev.testFile': 'Fichier de test', 's.dev.testFile.sub': '<span class="mono">/dev/testfile</span> : fichier virtuel lent et instable pour essayer sans internet (bouton « Fichier de test »).',
     's.dev.log': 'Journal technique',
-    's.dev.logFile': 'Fichier', 's.dev.logFile.sub': 'Messages de Wails (fenêtre, WebView2, liaisons) et du backend (démarrage, API, réglages). Archivé en .1 au-delà de 10 Mo.',
-    's.dev.logLevel': 'Niveau', 's.dev.logLevel.sub': 'Trace : tout, y compris les messages internes de Wails.',
+    's.dev.logLevel': 'Niveau', 's.dev.logLevel.sub': 'Messages de Wails (fenêtre, WebView2, liaisons) et du backend, dans logs\\app-AAAA-MM-JJ.log à côté de l\'exe (un fichier par jour, gardé 60 jours). Trace : tout, y compris les messages internes de Wails.',
 
     // à propos
     's.about.app': 'Application', 's.about.version': 'Version', 's.about.mock': '(backend simulé, navigateur)',
-    's.about.dir': 'Dossier de l\'appli', 's.about.open': 'Ouvrir', 's.about.settings': 'Réglages', 's.about.deploy': 'Déploiement', 's.about.forced': 'Forcés', 's.about.none': 'aucun',
+    's.about.dir': 'Dossier de l\'appli', 's.about.open': 'Ouvrir', 's.about.settings': 'Réglages', 's.about.data': 'Données',
     // mises à jour (Réglages → À propos)
     's.up.title': 'Mises à jour', 's.up.check': 'Vérifier maintenant', 's.up.notes': 'Voir les nouveautés',
     's.up.install': 'Installer la version {v}', 's.up.downloadInstall': 'Télécharger et installer la version {v}',
@@ -341,7 +336,7 @@ export default {
     's.tr.retryDelay': 'Délai avant de réessayer', 's.tr.retryDelay.sub': 'Multiplié par le nombre d\'échecs du pair.',
     's.tr.retryMaxFails': 'Abandon après', 's.tr.retryMaxFails.sub': 'Échecs de suite avant d\'oublier un pair.',
     's.tr.lowReserve': 'Réserve minimale', 's.tr.lowReserve.sub': 'Pairs connus pas encore connectés. En dessous, une annonce aux trackers est forcée (au plus toutes les 2 min). 0 : jamais.',
-    's.dev.torrentJournal': 'Journal détaillé des torrents', 's.dev.torrentJournal.sub': 'Chaque connexion, coupure et annonce, et l\'état interne du moteur toutes les 30 s, pour analyser un débit. Dans torrents\\journaux à côté de l\'exe (les 10 derniers sont gardés). Fichiers volumineux. Le moteur redémarre quand on l\'active ou le coupe.',
+    's.dev.torrentJournal': 'Journal détaillé des torrents', 's.dev.torrentJournal.sub': 'Chaque connexion, coupure et annonce, et l\'état interne du moteur toutes les 30 s, pour analyser un débit. Dans logs\\ à côté de l\'exe (les 10 derniers sont gardés). Fichiers volumineux. Le moteur redémarre quand on l\'active ou le coupe.',
     's.sys.tray': 'Zone de notification', 's.sys.noTray': 'Disponible seulement dans l\'appli Windows.',
     's.sys.trayOn': 'Icône à côté de l\'horloge', 's.sys.trayOn.sub': 'Clic : ouvrir la fenêtre. Clic droit : tout mettre en pause, tout reprendre, quitter. Survol : progression.',
     's.sys.closeToTray': 'Le bouton × garde l\'appli ouverte', 's.sys.closeToTray.sub': 'La fenêtre se cache dans la zone de notification et les téléchargements continuent. Pour quitter : clic droit sur l\'icône → Quitter.',

@@ -18,6 +18,8 @@ import (
 	"github.com/anacrolix/torrent"
 	pp "github.com/anacrolix/torrent/peer_protocol"
 	"github.com/anacrolix/torrent/tracker"
+
+	"ngblays-downloader/internal/store"
 )
 
 func readJournal(t *testing.T, path string) []map[string]any {
@@ -202,7 +204,12 @@ func TestLive(t *testing.T) {
 		dir = t.TempDir()
 	}
 	jdir := filepath.Join(dir, "journaux")
-	e, err := NewEngine(EngineConfig{StateDir: dir, UPnP: true, UTP: true, DHT: true, PEX: true, Encryption: "prefer",
+	db, err := store.Open(filepath.Join(dir, store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e, err := NewEngine(EngineConfig{DB: db, UPnP: true, UTP: true, DHT: true, PEX: true, Encryption: "prefer",
 		Conns: 150, PipeMiB: 512, DialRate: 30, HalfOpen: 150, HalfOpenTotal: 300, DialTimeoutSec: 7,
 		Retry: true, RetryDelay: time.Minute, RetryMaxFails: 3, LowReserve: 50, JournalDir: jdir})
 	if err != nil {

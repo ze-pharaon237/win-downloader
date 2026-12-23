@@ -33,7 +33,7 @@ func newEnv(t *testing.T, stateDir string, e *fakeEngine) *testEnv {
 	if e != nil {
 		f = func() (Engine, error) { return e, nil }
 	}
-	m := New(stateDir, f, func() Config { c := *cfg; return c })
+	m := New(testDB(t, stateDir), f, func() Config { c := *cfg; return c })
 	m.load()
 	return &testEnv{t: t, m: m, e: e, cfg: cfg, now: time.Now()}
 }
@@ -283,7 +283,7 @@ func TestPersistence(t *testing.T) {
 	if !v.e.closed {
 		t.Fatal("Stop doit fermer le moteur")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "meta", hashA+".torrent")); err != nil {
+	if b, _ := readMeta(testDB(t, dir), hashA); len(b) == 0 {
 		t.Fatal("copie du .torrent du magnet attendue")
 	}
 
@@ -315,7 +315,7 @@ func TestPersistence(t *testing.T) {
 	if !h.dropped || !h.deleted {
 		t.Fatal("Drop(true) attendu")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "meta", hashA+".torrent")); !os.IsNotExist(err) {
+	if b, _ := readMeta(testDB(t, dir), hashA); b != nil {
 		t.Fatal("copie du .torrent à supprimer")
 	}
 	if err := v2.m.remove(hashA, false); !errors.Is(err, errNotFound) {
@@ -338,20 +338,26 @@ func TestRestoreWithoutEngine(t *testing.T) {
 		t.Fatalf("sans moteur : %+v", r)
 	}
 	v2.m.Stop(t.Context())
-	if recs, _ := loadState(filepath.Join(dir, "torrents.json")); len(recs) != 1 {
+	db := testDB(t, dir)
+	if recs, _ := readRecords(db); len(recs) != 1 {
 		t.Fatal("la liste doit être gardée")
 	}
 
-	// torrents.json illisible : rien n'est écrasé
-	os.WriteFile(filepath.Join(dir, "torrents.json"), []byte("{"), 0o644)
+	// ligne illisible : rien n'est écrasé
+	const bad = `{"name":"A","added":"pas une date"}`
+	if _, err := db.Exec("UPDATE torrents SET record = ?", bad); err != nil {
+		t.Fatal(err)
+	}
 	v3 := newEnv(t, dir, newFakeEngine())
 	v3.add(AddIn{Source: hashB})
 	v3.tick()
+	v3.m.save()
 	if ev := v3.m.listEvent(); ev.Error == "" {
 		t.Fatal("erreur de lecture à signaler")
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "torrents.json")); string(b) != "{" {
-		t.Fatal("torrents.json illisible écrasé")
+	var rec string
+	if db.QueryRow("SELECT record FROM torrents").Scan(&rec); rec != bad {
+		t.Fatal("liste illisible écrasée")
 	}
 }
 
@@ -439,7 +445,7 @@ func factoryEnv(t *testing.T, stateDir string, out ...any) (*Module, *int) {
 	t.Helper()
 	calls := 0
 	cfg := Config{Dir: filepath.Join(t.TempDir(), "Torrents"), MaxActive: 2, SeedUntil: "done"}
-	m := New(stateDir, func() (Engine, error) {
+	m := New(testDB(t, stateDir), func() (Engine, error) {
 		calls++
 		if calls > len(out) {
 			t.Fatalf("fabrique appelée %d fois", calls)
@@ -458,7 +464,8 @@ func factoryEnv(t *testing.T, stateDir string, out ...any) (*Module, *int) {
 
 func TestEngineLazy(t *testing.T) {
 	e := newFakeEngine()
-	m, calls := factoryEnv(t, t.TempDir(), e)
+	dir := t.TempDir()
+	m, calls := factoryEnv(t, dir, e)
 	if *calls != 0 {
 		t.Fatal("moteur créé sans torrent")
 	}
@@ -475,7 +482,7 @@ func TestEngineLazy(t *testing.T) {
 	m.save()
 
 	// Au démarrage suivant, la liste n'est pas vide : moteur créé tout de suite.
-	m2, calls2 := factoryEnv(t, m.stateDir, newFakeEngine())
+	m2, calls2 := factoryEnv(t, dir, newFakeEngine())
 	if *calls2 != 1 || m2.items[0].h == nil {
 		t.Fatalf("redémarrage de l'appli : %d appels, %+v", *calls2, m2.items[0])
 	}

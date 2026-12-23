@@ -30,7 +30,18 @@ type System interface {
 var levels = map[string]string{
 	"done": "ok", "queueDone": "ok", "error": "error", "linkDead": "error", "apiError": "error",
 	"exists": "warn", "missing": "warn", "doubtful": "warn",
+	KindImported: "ok", KindImportFailed: "error",
 }
+
+// Import des données d'une ancienne version (internal/legacy, une seule fois) : toujours dans
+// l'appli et dans Windows, sans réglage.
+const (
+	KindImport       = "import"
+	KindImported     = "imported"
+	KindImportFailed = "importFailed"
+)
+
+var always = map[string]bool{KindImport: true, KindImported: true, KindImportFailed: true}
 
 type Module struct {
 	cfg   func() Config
@@ -82,6 +93,9 @@ func (m *Module) Stop(context.Context) error {
 func (m *Module) dispatch(n core.Note) {
 	c := m.cfg()
 	r := c.Rules[n.Kind]
+	if always[n.Kind] {
+		r = Rule{App: true, System: true}
+	}
 	if r.App {
 		lv := levels[n.Kind]
 		if lv == "" {

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,7 +62,7 @@ func newTestServer(t *testing.T) *testServer {
 }
 
 func newModule(t *testing.T, dir string, maxActive int) (*Module, func()) {
-	cfg := Config{Dir: dir, Connections: 4, Parts: 8, MaxActive: maxActive, StateFile: filepath.Join(dir, "state.json")}
+	cfg := Config{Dir: dir, Connections: 4, Parts: 8, MaxActive: maxActive}
 	return startModule(t, cfg, &nopEmitter{})
 }
 
@@ -73,7 +72,7 @@ func newModule(t *testing.T, dir string, maxActive int) (*Module, func()) {
 // dans le dossier pendant sa suppression (« directory not empty »).
 func startModule(t *testing.T, cfg Config, emit core.Emitter) (*Module, func()) {
 	t.Helper()
-	return startModuleWith(t, New(func() Config { return cfg }), emit)
+	return startModuleWith(t, New(testDB(t, cfg.Dir), func() Config { return cfg }), emit)
 }
 
 // startModuleWith : comme startModule, pour un module déjà créé (et branché : SetTorrent…).
@@ -135,7 +134,7 @@ func TestDownloadWithDropsAndSplits(t *testing.T) {
 	ts := newTestServer(t)
 	dir := t.TempDir()
 	m, _ := newModule(t, dir, 3)
-	m.jr.configure(true, "debug", filepath.Join(dir, "logs"))
+	m.jr.configure(true, "debug")
 	const size = 64_000_000
 	// 4 connexions pour 2 parties : deux connexions n'ont rien au départ et doivent partager (vol de travail)
 	id, err := m.start(StartRequest{URL: ts.URL + "/dev/testfile?size=64MB&rate=10MB&fail=1", Connections: 4, Parts: 2})
@@ -171,7 +170,7 @@ func TestDownloadWithDropsAndSplits(t *testing.T) {
 	if err := m.remove(id, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(m.jr.path(id)); !os.IsNotExist(err) {
+	if len(m.jr.read(id, journalRead)) != 0 {
 		t.Error("le journal doit être supprimé avec la ligne")
 	}
 }
@@ -381,7 +380,7 @@ func TestLimit(t *testing.T) {
 func TestResumeOnStart(t *testing.T) {
 	ts := newTestServer(t)
 	dir := t.TempDir()
-	cfg := Config{Dir: dir, Connections: 2, Parts: 4, MaxActive: 1, StateFile: filepath.Join(dir, "state.json")}
+	cfg := Config{Dir: dir, Connections: 2, Parts: 4, MaxActive: 1}
 	m, stop := startModule(t, cfg, &nopEmitter{})
 	u := ts.URL + "/dev/testfile?size=8MB&rate=2MB&fail=0"
 	a, _ := m.start(StartRequest{URL: u + "&a"}) // en cours à la fermeture
@@ -398,24 +397,5 @@ func TestResumeOnStart(t *testing.T) {
 	waitState(t, m2, b, is(Queued, Probing, Downloading, Done), 5*time.Second)
 	if s := waitState(t, m2, c, is(Paused), time.Second); s.Interrupted {
 		t.Error("pause voulue marquée comme interrompue")
-	}
-}
-
-// Fichier d'état abîmé (écriture interrompue) : la copie .bak prend le relais.
-func TestStateBackup(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "downloads.json")
-	if err := writeState(p, []record{{ID: "abc", URL: "https://x/y", State: Done}}); err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(p, []byte(`{"version":1,"downloads":[{"id":"ab`), 0o644)
-	list, err := loadState(p)
-	if err != nil || len(list) != 1 || list[0].ID != "abc" {
-		t.Fatalf("copie .bak non relue : %v (%d)", err, len(list))
-	}
-	if err := writeState(p, nil); err != nil { // réécriture sur place, plus courte
-		t.Fatal(err)
-	}
-	if list, err := loadState(p); err != nil || len(list) != 0 {
-		t.Fatalf("réécriture : %v (%d)", err, len(list))
 	}
 }

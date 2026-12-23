@@ -25,7 +25,6 @@ export default {
     'trs.pick': '.torrent file…', 'trs.pick.title': 'Choose a .torrent file',
     'trs.add': 'Add', 'trs.paused': 'paused', 'trs.paused.tip': 'Add the torrent without starting it',
     'trs.loadErr': 'Unreadable torrent list ({e}): it will not be saved until the file is fixed.',
-    'trs.memBase': 'Cannot open the verified pieces database ({e}): progress is not kept and every resume rechecks the files. Happens when the app runs from a network folder (\\\\wsl.localhost…).',
     'trs.noSel': 'Select a torrent in the list.',
     'trs.list.empty': 'No torrents. Paste a magnet link above, or choose a .torrent file.',
     'trs.list.sum': p => `${p.n} torrent${p.n === 1 ? '' : 's'} · ${p.a} active · ${p.s} seeding`,
@@ -34,6 +33,7 @@ export default {
     'trs.copyMagnet': 'Copy magnet link', 'trs.copied': 'Magnet link copied',
     'trs.recheck': 'Check files', 'trs.reveal': 'Open folder', 'trs.more': 'More actions',
     'trs.copyHash': 'Copy info hash', 'trs.hashCopied': 'Info hash copied', 'trs.showFiles': 'Choose files…', 'trs.showGeneral': 'Details…',
+    'trs.saveTorrent': 'Save .torrent…', 'trs.saveTorrent.title': 'Save the .torrent file', 'trs.noMeta': 'Metadata not received yet: no .torrent to save.',
     'trs.yesterday': 'yesterday, {t}',
     'trs.c.acts': 'Actions', 'trs.c.received': 'Received', 'trs.c.left': 'Left', 'trs.c.total': 'Total size', 'trs.c.uploaded': 'Uploaded',
     'trs.c.wasted': 'Wasted', 'trs.c.known': 'Reserve', 'trs.c.avgDown': 'Avg down', 'trs.c.avgUp': 'Avg up', 'trs.c.maxDown': 'Max down',
@@ -83,7 +83,7 @@ export default {
     'lay.reset': 'Default layout', 'lay.drop': 'Drop here',
     'lay.handle': 'Drag to resize; double-click: default size',
     'apiErr.title': 'The API does not start',
-    'apiErr.body': '{e} — Settings → API, or [forcer] in config.ini.',
+    'apiErr.body': '{e} — Settings → API, or api.addr in settings.json (app closed).',
     'toast.notSaved': 'Setting not saved', 'toast.actionFailed': 'Action not possible',
 
     // download states
@@ -173,8 +173,6 @@ export default {
     's.tab.theme': 'Theme', 's.tab.viz': 'Visualizer', 's.tab.display': 'Display', 's.tab.downloads': 'Downloads',
     's.tab.journal': 'Log', 's.tab.notify': 'Notifications', 's.tab.api': 'API', 's.tab.about': 'About',
     's.defaultsErr': 'Default values unavailable: {e}',
-    's.forced': 'forced',
-    's.forced.tip': 'Value imposed at startup by config.ini ([forcer] section). Changing it here takes over until the next startup.',
     's.reset': 'Default', 's.reset.same': 'Already the default value: ', 's.reset.to': 'Restore: ', 's.empty': '(empty)',
     's.browse': 'Browse…', 's.range': '{min} to {max}', 's.pickDir': 'Choose a folder', 's.pickFile': 'Choose a file',
 
@@ -211,7 +209,6 @@ export default {
     's.dl.maxActive': 'Simultaneous downloads', 's.dl.maxActive.sub': 'The next ones wait in the queue.',
     's.dl.connections': 'Connections per download', 's.dl.connections.sub': 'Value offered in the form; can be changed for each download.',
     's.dl.parts': 'File parts', 's.dl.parts.sub': 'Initial split. Connections take parts in order, then help each other at the end.',
-    's.dl.state': 'State file', 's.dl.state.sub': 'List of downloads (JSON), read at startup to resume unfinished files.',
     's.dl.check': 'File check', 's.dl.check.sub': 'At startup and then at this interval, checks that downloaded files (and paused partial files) still exist. A missing file is only flagged.',
     's.every.never': 'Never', 's.every.30s': 'Every 30 s', 's.every.1m': 'Every minute', 's.every.5m': 'Every 5 min', 's.every.10m': 'Every 10 min',
     's.disk': 'Writing to disk',
@@ -221,9 +218,8 @@ export default {
     's.dl.syncDelay': 'Maximum delay', 's.dl.syncDelay.sub': 'Forced write after this delay at the latest, even if the amount is not reached. Always also on pause and at the end.',
 
     // log
-    's.journal.enabled': 'Log enabled', 's.journal.enabled.sub': 'Connections, drops, resumes, parts, splits, seams, forced writes… Shown below the connections panel.',
+    's.journal.enabled': 'Log enabled', 's.journal.enabled.sub': 'Connections, drops, resumes, parts, splits, seams, forced writes… Shown below the connections panel. Kept in data.db (last 5,000 lines per download), deleted with its row.',
     's.journal.level': 'Detail level', 's.journal.level.sub': 'Filtered at the source: a low level costs the download nothing.',
-    's.journal.dir': 'Log folder', 's.journal.dir.sub': 'One file per download (&lt;id&gt;.jsonl), deleted with its row. Capped at 2 MB.',
 
     // notifications
     's.n.event': 'Event', 's.n.app': 'In the app', 's.n.system': 'Windows',
@@ -248,15 +244,14 @@ export default {
     's.api.openDocs': 'Open the documentation',
 
     // Dev
-    's.dev.hint': 'Tab shown because config.ini contains <span class="mono">onglet_dev = true</span>. With <span class="mono">false</span>, these settings are kept but no longer applied: no test file, technical log limited to warnings and errors (in the default file).',
+    's.dev.hint': 'Tab shown because settings.json contains <span class="mono">"dev": { "enabled": true }</span> (change it in the file, with the app closed). With <span class="mono">false</span>, these settings are kept but no longer applied: no test file, technical log limited to warnings and errors.',
     's.dev.testFile': 'Test file', 's.dev.testFile.sub': '<span class="mono">/dev/testfile</span>: a slow, unstable virtual file to try without internet (“Test file” button).',
     's.dev.log': 'Technical log',
-    's.dev.logFile': 'File', 's.dev.logFile.sub': 'Messages from Wails (window, WebView2, bindings) and the backend (startup, API, settings). Archived as .1 beyond 10 MB.',
-    's.dev.logLevel': 'Level', 's.dev.logLevel.sub': 'Trace: everything, including Wails internal messages.',
+    's.dev.logLevel': 'Level', 's.dev.logLevel.sub': 'Messages from Wails (window, WebView2, bindings) and the backend, in logs\\app-YYYY-MM-DD.log next to the exe (one file per day, kept 60 days). Trace: everything, including Wails internal messages.',
 
     // about
     's.about.app': 'Application', 's.about.version': 'Version', 's.about.mock': '(simulated backend, browser)',
-    's.about.dir': 'App folder', 's.about.open': 'Open', 's.about.settings': 'Settings', 's.about.deploy': 'Deployment', 's.about.forced': 'Forced', 's.about.none': 'none',
+    's.about.dir': 'App folder', 's.about.open': 'Open', 's.about.settings': 'Settings', 's.about.data': 'Data',
     // updates (Settings → About)
     's.up.title': 'Updates', 's.up.check': 'Check now', 's.up.notes': 'See what\'s new',
     's.up.install': 'Install version {v}', 's.up.downloadInstall': 'Download and install version {v}',
@@ -340,7 +335,7 @@ export default {
     's.tr.retryDelay': 'Delay before retrying', 's.tr.retryDelay.sub': 'Multiplied by the peer\'s number of failures.',
     's.tr.retryMaxFails': 'Give up after', 's.tr.retryMaxFails.sub': 'Failures in a row before forgetting a peer.',
     's.tr.lowReserve': 'Minimum reserve', 's.tr.lowReserve.sub': 'Known peers not connected yet. Below this, a tracker announce is forced (at most every 2 min). 0: never.',
-    's.dev.torrentJournal': 'Detailed torrent journal', 's.dev.torrentJournal.sub': 'Every connection, drop and announce, and the engine\'s internal state every 30 s, to analyse speed. In torrents\\journaux next to the exe (the last 10 are kept). Large files. The engine restarts when you turn it on or off.',
+    's.dev.torrentJournal': 'Detailed torrent journal', 's.dev.torrentJournal.sub': 'Every connection, drop and announce, and the engine\'s internal state every 30 s, to analyse speed. In logs\\ next to the exe (the last 10 are kept). Large files. The engine restarts when you turn it on or off.',
     's.sys.tray': 'Notification area', 's.sys.noTray': 'Only available in the Windows app.',
     's.sys.trayOn': 'Icon next to the clock', 's.sys.trayOn.sub': 'Click: open the window. Right-click: pause all, resume all, quit. Hover: progress.',
     's.sys.closeToTray': 'The × button keeps the app running', 's.sys.closeToTray.sub': 'The window hides in the notification area and downloads go on. To quit: right-click the icon → Quit.',

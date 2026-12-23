@@ -55,6 +55,9 @@ function wailsApi() {
       setFiles: (id, wanted) => go.torrent.Service.SetFiles(id, wanted),
       recheck: id => go.torrent.Service.Recheck(id), // revérifie les fichiers (état checking)
       reveal: id => go.torrent.Service.Reveal(id),   // explorateur sur le fichier ou le dossier du torrent
+      // « Enregistrer le .torrent » : nom proposé ('' avant les métadonnées), puis écriture dans path
+      torrentFileName: id => go.torrent.Service.TorrentFileName(id),
+      saveTorrentFile: (id, path) => go.torrent.Service.SaveTorrentFile(id, path),
       // listes de trackers lues sur les pages des réglages (ensuite : événement torrent:trackerlists)
       trackerLists: () => go.torrent.Service.TrackerLists(),
       refreshTrackerLists: () => go.torrent.Service.RefreshTrackerLists(),

@@ -1,6 +1,6 @@
 // NgBlays - Downloader (ngblays-downloader) : gestionnaire de téléchargements multi-connexion pour Windows (Go + Wails + WebView2).
 //
-// main.go ne fait qu'assembler : ouvrir les réglages, créer le bus et les modules,
+// main.go ne fait qu'assembler : ouvrir les réglages et data.db, créer le bus et les modules,
 // ouvrir l'API, relier les changements de réglages aux modules, puis lancer la fenêtre
 // (internal/desktop). Ajouter un module = une ligne dans la liste « modules ».
 // Les appels au système (Win32, registre, Explorateur…) sont tous dans internal/platform.
@@ -10,6 +10,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,12 +22,14 @@ import (
 	"ngblays-downloader/internal/desktop"
 	"ngblays-downloader/internal/downloader"
 	"ngblays-downloader/internal/icons"
+	"ngblays-downloader/internal/legacy"
 	"ngblays-downloader/internal/notify"
 	"ngblays-downloader/internal/platform/assoc"
 	"ngblays-downloader/internal/platform/dialog"
 	"ngblays-downloader/internal/platform/instance"
 	"ngblays-downloader/internal/power"
 	"ngblays-downloader/internal/settings"
+	datastore "ngblays-downloader/internal/store"
 	"ngblays-downloader/internal/torrent"
 	"ngblays-downloader/internal/update"
 )
@@ -66,36 +69,65 @@ func main() {
 	if err != nil {
 		dialog.Fatal(appName, err.Error())
 	}
-	cfg, err := core.LoadAppConfig(filepath.Join(dir, "config.ini"))
-	if err != nil {
-		dialog.Fatal(appName+" : config.ini", err.Error())
-	}
+	// config.ini (v2.1 et avant) : lu avant settings.json, puis remplacé par dev.enabled.
+	oldDevTab, hadConfigINI, oldForced := legacy.ConfigINI(dir)
 	path := filepath.Join(dir, "settings.json")
-	store, err := settings.Open(path, cfg.Force)
+	store, err := settings.Open(path)
 	if err != nil {
 		dialog.Fatal(appName+" : réglages", err.Error()+
 			"\n\nL'appli range ses données à côté de l'exe : ce dossier doit être accessible en écriture.")
 	}
+	if hadConfigINI {
+		if s := store.Get(); oldDevTab && !s.Dev.Enabled {
+			s.Dev.Enabled = true
+			if _, err := store.Update(s); err != nil {
+				dialog.Fatal(appName+" : réglages", err.Error())
+			}
+		}
+	}
+	devTab := store.Get().Dev.Enabled // lu au démarrage seulement
 
-	// Journal technique : réglages de l'onglet Dev si config.ini l'active, sinon fichier par défaut,
+	// Journal technique : logs\app-AAAA-MM-JJ.log ; niveau de l'onglet Dev s'il est actif, sinon
 	// avertissements et erreurs seulement.
-	logConfig := func(s settings.Settings) (string, core.Level) {
-		if !cfg.DevTab {
-			return settings.Initial(path).Dev.LogFile, core.LevelWarn
+	logsDir := legacy.LogsDir(dir)
+	logLevel := func(s settings.Settings) core.Level {
+		if !devTab {
+			return core.LevelWarn
 		}
 		lv, _ := core.ParseLevel(s.Dev.LogLevel)
-		return s.Dev.LogFile, lv
+		return lv
 	}
-	core.Log.Configure(logConfig(store.Get()))
-	core.Log.Infof("démarrage de "+appName+" %s (onglet Dev : %v, réglages forcés : %v)", version, cfg.DevTab, store.Forced())
+	core.Log.Configure(logsDir, logLevel(store.Get()))
+	core.Log.Infof("démarrage de "+appName+" %s (onglet Dev : %v)", version, devTab)
+	if hadConfigINI {
+		if len(oldForced) > 0 {
+			core.Log.Warnf("config.ini : [forcer] n'existe plus, valeurs ignorées (à reporter dans settings.json si besoin) : %v", oldForced)
+		}
+		if err := legacy.RemoveConfigINI(dir); err != nil {
+			core.Log.Warnf("config.ini : %v", err)
+		}
+	}
+	legacy.RemoveOldCache(dir)
+
+	// data.db : toutes les données gérées par l'appli (listes, journaux des téléchargements, pièces).
+	db, err := datastore.Open(filepath.Join(dir, datastore.FileName))
+	if err != nil {
+		dialog.Fatal(appName+" : données", err.Error()+
+			"\n\nL'appli range ses données à côté de l'exe : ce dossier doit être accessible en écriture.")
+	}
+	if w := db.Warning(); w != "" {
+		core.Log.Warnf("%s", w)
+	}
+	// Anciennes données (v2.1 et avant) : importées quand l'interface est prête (OnReady).
+	oldData := legacy.Sources{Dir: dir, StateFile: store.Legacy().StateFile, JournalDir: store.Legacy().JournalDir}
 
 	dlConfig := func(s settings.Settings) downloader.Config {
 		d := s.Downloads
 		c := downloader.Config{Dir: d.Dir, TempDir: d.TempDir, Connections: d.Connections, Parts: d.Parts,
-			MaxActive: d.MaxActive, StateFile: d.StateFile, DevTestFile: cfg.DevTab && s.Dev.TestFile,
+			MaxActive: d.MaxActive, DevTestFile: devTab && s.Dev.TestFile,
 			BufferSize: d.BufferKiB << 10, SyncBytes: int64(d.SyncMiB) << 20, SyncDelay: time.Duration(d.SyncDelaySec) * time.Second,
 			CheckEvery: time.Duration(d.CheckEvery) * time.Second,
-			JournalOn:  s.Journal.Enabled, JournalLevel: s.Journal.Level, JournalDir: s.Journal.Dir,
+			JournalOn:  s.Journal.Enabled, JournalLevel: s.Journal.Level,
 			// après une mise à jour, ce qu'elle a interrompu reprend, quel que soit le réglage
 			ResumeOnStart: s.System.ResumeOnStart || updated, UserAgent: d.UserAgent, TorrentLinks: d.TorrentLinks}
 		if d.LimitOn {
@@ -116,7 +148,7 @@ func main() {
 	}
 
 	bus := core.NewBus()
-	dl := downloader.New(func() downloader.Config { return dlConfig(store.Get()) })
+	dl := downloader.New(db, func() downloader.Config { return dlConfig(store.Get()) })
 	nt := notify.New(notifyConfig)
 	trConfig := func(s settings.Settings) torrent.Config {
 		r := s.Torrents
@@ -128,25 +160,24 @@ func main() {
 		return c
 	}
 	// Moteur torrent (anacrolix) : créé au démarrage du module avec les réglages du moment, recréé
-	// quand le réseau ou les réglages fins changent. Base des pièces vérifiées dans trDir.
-	trDir := filepath.Join(dir, "torrents")
-	// Journal détaillé (Réglages → Dev) : seulement avec onglet_dev, comme les autres réglages Dev.
+	// quand le réseau ou les réglages fins changent. Pièces vérifiées dans data.db.
+	// Journal détaillé (Réglages → Dev) : seulement avec l'onglet Dev, comme les autres réglages Dev.
 	trJournal := func(s settings.Settings) string {
-		if cfg.DevTab && s.Dev.TorrentJournal {
-			return filepath.Join(trDir, "journaux")
+		if devTab && s.Dev.TorrentJournal {
+			return logsDir
 		}
 		return ""
 	}
 	trEngine := func() (torrent.Engine, error) {
 		s := store.Get()
 		n, u := s.Torrents.Net, s.Torrents.Tuning
-		return torrent.NewEngine(torrent.EngineConfig{StateDir: trDir, Port: n.Port, UPnP: n.UPnP, UTP: n.UTP, DHT: n.DHT,
+		return torrent.NewEngine(torrent.EngineConfig{DB: db, Port: n.Port, UPnP: n.UPnP, UTP: n.UTP, DHT: n.DHT,
 			PEX: n.PEX, LSD: n.LSD, Encryption: n.Encryption, Conns: u.Conns, PipeMiB: u.PipeMiB, DialRate: u.DialRate,
 			HalfOpen: u.HalfOpen, HalfOpenTotal: u.HalfOpenTotal, DialTimeoutSec: u.DialTimeoutSec, Retry: u.Retry,
 			RetryDelay: time.Duration(u.RetryDelaySec) * time.Second, RetryMaxFails: u.RetryMaxFails, LowReserve: u.LowReserve,
 			JournalDir: trJournal(s)})
 	}
-	tr := torrent.New(trDir, trEngine, func() torrent.Config { return trConfig(store.Get()) })
+	tr := torrent.New(db, trEngine, func() torrent.Config { return trConfig(store.Get()) })
 	// Liens torrent reçus par le downloader (magnet, fichier .torrent) : ajoutés au module torrent.
 	dl.SetTorrent(func(src string, meta []byte) (string, bool, error) {
 		id, err := tr.Add(torrent.AddIn{Source: src, Torrent: meta})
@@ -213,9 +244,6 @@ func main() {
 		if o.Downloads.MaxActive != n.Downloads.MaxActive {
 			dl.Reschedule()
 		}
-		if o.Downloads.StateFile != n.Downloads.StateFile {
-			dl.SaveNow()
-		}
 		if a, b := trConfig(o), trConfig(n); a.MaxActive != b.MaxActive || a.AskFiles != b.AskFiles ||
 			a.SeedUntil != b.SeedUntil || a.SeedRatio != b.SeedRatio {
 			tr.Reschedule()
@@ -232,7 +260,7 @@ func main() {
 			}
 		}
 		if o.Dev != n.Dev {
-			if err := core.Log.Configure(logConfig(n)); err != nil {
+			if err := core.Log.Configure(logsDir, logLevel(n)); err != nil {
 				core.Log.Errorf("journal technique : %v", err)
 			}
 		}
@@ -240,9 +268,8 @@ func main() {
 
 	app := desktop.New(bus, desktop.Config{
 		Name:      appName,
-		Info:      desktop.Info{Version: version, SettingsPath: path, ConfigPath: cfg.Path, AppDir: dir, DevTab: cfg.DevTab, Modules: names},
+		Info:      desktop.Info{Version: version, SettingsPath: path, DataPath: db.Path(), AppDir: dir, DevTab: devTab, Modules: names},
 		APIStatus: server.Status,
-		Forced:    store.Forced,
 		Glass:     func() settings.Glass { return store.Get().UI.Glass },
 		System:    func() settings.System { return store.Get().System },
 		PauseAll:  func() { dl.PauseAll(); tr.PauseAll() },
@@ -266,6 +293,14 @@ func main() {
 			for i := len(modules) - 1; i >= 0; i-- {
 				modules[i].Stop(sctx)
 			}
+			if err := db.Close(); err != nil {
+				core.Log.Errorf("data.db : %v", err)
+			}
+		},
+		OnReady: func() {
+			if legacy.Pending(oldData) {
+				importOldData(bus, db, oldData, dl, tr)
+			}
 		},
 	})
 	store.AfterChange(func(o, n settings.Settings) {
@@ -288,4 +323,25 @@ func main() {
 	if err := app.Run(ui, binds); err != nil {
 		dialog.Fatal(appName, err.Error())
 	}
+}
+
+// importOldData importe les données d'une version 2.1 ou antérieure (internal/legacy), entre deux
+// notifications, puis les modules ajoutent ce qui a été importé à leurs listes.
+func importOldData(bus *core.Bus, db *datastore.DB, src legacy.Sources, dl *downloader.Module, tr *torrent.Module) {
+	bus.Emit(core.EventNotify, core.Note{Kind: notify.KindImport, Title: "Import des données de l'ancienne version…",
+		Body: "Téléchargements et torrents passent dans data.db."})
+	r, err := legacy.Run(db, src)
+	if r.Downloads > 0 {
+		dl.LoadImported()
+	}
+	if r.Torrents > 0 {
+		tr.LoadImported()
+	}
+	if err != nil {
+		bus.Emit(core.EventNotify, core.Note{Kind: notify.KindImportFailed, Title: "Import des anciennes données incomplet",
+			Body: err.Error() + "\nNouvel essai au prochain démarrage."})
+		return
+	}
+	bus.Emit(core.EventNotify, core.Note{Kind: notify.KindImported, Title: "Données importées",
+		Body: fmt.Sprintf("%d téléchargement(s), %d torrent(s)", r.Downloads, r.Torrents)})
 }
