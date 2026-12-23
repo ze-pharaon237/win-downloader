@@ -19,12 +19,12 @@ function parseSize(url) {
 const initialSettings = () => ({
   ui: { lang: 'auto', visualizer: 'bytemap', theme: 'braise', custom: customFrom('braise'), reduceMotion: false, connPanel: true, sidePanel: true, layouts: {}, tables: {},
     glass: { enabled: false, effect: 'acrylic', opacity: 72, grain: true, rim: true, panels: true } },
-  downloads: { dir: 'C:\\Users\\vous\\Downloads', tempDir: '', connections: 8, parts: 16, maxActive: 3, stateFile: 'C:\\Outils\\ngblays-downloader\\downloads.json',
+  downloads: { dir: 'C:\\Users\\vous\\Downloads', tempDir: '', connections: 8, parts: 16, maxActive: 3,
     bufferKiB: 1024, syncMiB: 256, syncDelaySec: 5, checkEverySec: 60, limitOn: false, limitMBps: 20,
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', torrentLinks: 'ask' },
   system: { tray: true, closeToTray: false, minimizeToTray: false, autostart: false, startHidden: true, resumeOnStart: true, preventSleep: true, keepScreenOn: false },
   updates: { auto: true, when: 'daily', action: 'notify' },
-  journal: { enabled: true, level: 'info', dir: 'C:\\Outils\\ngblays-downloader\\logs\\telechargements' },
+  journal: { enabled: true, level: 'info' },
   notify: { durationSec: 6, events: { done: { app: true, system: true }, error: { app: true, system: true }, linkDead: { app: true, system: true },
     exists: { app: true, system: false }, torrentLink: { app: true, system: true }, missing: { app: true, system: false }, doubtful: { app: true, system: false },
     queueDone: { app: false, system: false }, apiError: { app: true, system: false } } },
@@ -34,7 +34,7 @@ const initialSettings = () => ({
     net: { port: 42069, upnp: true, utp: true, dht: true, pex: true, lsd: false, encryption: 'prefer' },
     tuning: { conns: 150, pipeMiB: 512, dialRate: 30, halfOpen: 150, halfOpenTotal: 300, dialTimeoutSec: 7,
       retry: true, retryDelaySec: 60, retryMaxFails: 3, lowReserve: 50 } },
-  dev: { testFile: true, logFile: 'C:\\Outils\\ngblays-downloader\\logs\\ngblays-downloader.log', logLevel: 'info', torrentJournal: false },
+  dev: { enabled: true, testFile: true, logLevel: 'info', torrentJournal: false },
 });
 
 // Journal simulé (même format que le backend) et notifications simulées.
@@ -265,8 +265,8 @@ export function createMock() {
   };
   const api = {
     mock: true,
-    info: async () => ({ version: 'simulation', settingsPath: 'C:\\Outils\\ngblays-downloader\\settings.json', configPath: 'C:\\Outils\\ngblays-downloader\\config.ini', appDir: 'C:\\Outils\\ngblays-downloader',
-      devTab: true, forced: [], backdrop: false,
+    info: async () => ({ version: 'simulation', settingsPath: 'C:\\Outils\\ngblays-downloader\\settings.json', dataPath: 'C:\\Outils\\ngblays-downloader\\data.db', appDir: 'C:\\Outils\\ngblays-downloader',
+      devTab: true, backdrop: false,
       modules: ['settings', 'notify', 'downloader', 'torrents', 'power', 'icons', 'update'],
       api: { running: settings.api.enabled, addr: settings.api.addr, docs: settings.api.docs } }),
     pickFolder: async (title, cur) => prompt(title + ' (simulation)', cur || '') || '',

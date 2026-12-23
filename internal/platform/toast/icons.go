@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 )
 
@@ -106,28 +105,23 @@ func drawGlyph(g glyph, size int) *image.RGBA {
 	return img
 }
 
-// IconDir : dans le dossier de l'appli (appDir, celui de l'exe), sauf si l'exe est sur un partage réseau (\\serveur\…, \\wsl$\…) :
-// Windows refuse alors de charger l'image et affiche « New notification » à la place du texte.
-// Dans ce cas seulement, les icônes vont dans %TEMP%\ngblays-downloader-notifications.
-func IconDir(dir string) string {
-	if strings.HasPrefix(dir, `\\`) || strings.HasPrefix(dir, "//") {
-		return filepath.Join(os.TempDir(), "ngblays-downloader-notifications")
-	}
-	return filepath.Join(dir, "cache", "notifications")
-}
+// IconDir : %TEMP%\ngblays-downloader-notifications. Pas à côté de l'exe : l'appli n'y crée que
+// settings.json, data.db et logs\ (et Windows refuse une image sur un partage réseau : la
+// notification afficherait « New notification »). Recréées au besoin si Windows vide %TEMP%.
+func IconDir() string { return filepath.Join(os.TempDir(), "ngblays-downloader-notifications") }
 
 var iconMu sync.Mutex
 
-// Icon renvoie le chemin de l'icône du type d'événement, créée au besoin dans IconDir(appDir)
+// Icon renvoie le chemin de l'icône du type d'événement, créée au besoin dans IconDir()
 // ("" si le type est inconnu).
-func Icon(appDir, kind string) string {
+func Icon(kind string) string {
 	g, ok := glyphs[kind]
 	if !ok {
 		return ""
 	}
 	iconMu.Lock()
 	defer iconMu.Unlock()
-	p := filepath.Join(IconDir(appDir), kind+".png")
+	p := filepath.Join(IconDir(), kind+".png")
 	if _, err := os.Stat(p); err == nil {
 		return p
 	}

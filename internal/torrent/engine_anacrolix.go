@@ -5,10 +5,10 @@ package torrent
 // valeurs de Réglages → Torrents (réseau et réglages fins). Les réglages sont fixés à la création :
 // quand ils changent, le module recrée le moteur (Module.RestartEngine).
 //
-// Pièces vérifiées : une seule base bolt (sans CGO) pour tous les torrents, dans le dossier du module
-// à côté de l'exe. Chaque torrent a son propre stockage de fichiers (son dossier de données), qui
-// partage cette base. Pas de fichiers « .part » : avec eux, anacrolix revérifie à chaque chargement
-// (reprise, rotation de la file) toutes les pièces reçues d'un fichier incomplet.
+// Pièces vérifiées : dans data.db, pour tous les torrents (pieces.go). Chaque torrent a son propre
+// stockage de fichiers (son dossier de données), qui partage cette base. Pas de fichiers « .part » :
+// avec eux, anacrolix revérifie à chaque chargement (reprise, rotation de la file) toutes les pièces
+// reçues d'un fichier incomplet.
 //
 // Un torrent arrêté (pause, file d'attente, choix des fichiers, fini) n'est pas dans le client : il
 // n'annonce rien, n'accepte aucun pair et ne garde aucune connexion. Il y est chargé pour la recherche
@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,12 +30,12 @@ import (
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 
-	"ngblays-downloader/internal/core"
+	"ngblays-downloader/internal/store"
 )
 
 // EngineConfig : Réglages → Torrents (réseau et réglages fins), lus à la création du moteur.
 type EngineConfig struct {
-	StateDir string // base des pièces vérifiées
+	DB *store.DB // pièces vérifiées ; nil : en mémoire seulement (tests)
 
 	Port       int
 	UPnP       bool
@@ -65,7 +66,6 @@ const (
 
 type anEngine struct {
 	cfg  EngineConfig
-	warn string // base des pièces en mémoire seulement (voir NewEngine)
 	cl   *torrent.Client
 	pc   storage.PieceCompletion
 	up   *rate.Limiter
@@ -87,21 +87,12 @@ type anEngine struct {
 }
 
 // NewEngine crée le client anacrolix. Échoue si le port est pris.
-//
-// Si la base des pièces ne s'ouvre pas, le moteur démarre avec une base en mémoire (Warning) : la
-// progression n'est pas gardée d'une session à l'autre, et chaque chargement d'un torrent revérifie
-// ses fichiers. Cas connu : exe lancé depuis un dossier réseau, comme \\wsl.localhost\… (bbolt y
-// échoue : « Incorrect function », pas de verrou ni de mappage mémoire). Une deuxième instance de
-// l'appli n'est pas à craindre : Wails l'empêche (SingleInstanceLock).
 func NewEngine(c EngineConfig) (Engine, error) {
-	var warn string
-	pc, err := storage.NewBoltPieceCompletion(c.StateDir)
-	if err != nil {
-		warn = fmt.Sprintf("%s : %v", c.StateDir, err)
-		core.Log.Warnf("torrents : base des pièces vérifiées impossible à ouvrir (%s), base en mémoire : chaque reprise revérifiera les fichiers", warn)
-		pc = storage.NewMapPieceCompletion()
+	var pc storage.PieceCompletion = storage.NewMapPieceCompletion()
+	if c.DB != nil {
+		pc = newPieceStore(c.DB)
 	}
-	e := &anEngine{cfg: c, warn: warn, pc: pc, handles: map[string]*anHandle{}, status: map[string]*torrentStatus{},
+	e := &anEngine{cfg: c, pc: pc, handles: map[string]*anHandle{}, status: map[string]*torrentStatus{},
 		up: rate.NewLimiter(rate.Inf, 0), lost: newLostTracker(), self: newSelfAddr(), stop: make(chan struct{}), done: make(chan struct{})}
 	var bridge slogBridge
 	if c.JournalDir != "" {
@@ -129,9 +120,10 @@ func (e *anEngine) clientConfig() *torrent.ClientConfig {
 	c, cc := e.cfg, torrent.NewDefaultClientConfig()
 	cc.ListenPort = c.Port
 	// Stockage par défaut : jamais utilisé (chaque torrent a le sien), mais sans lui anacrolix
-	// ouvrirait une deuxième base de pièces dans DataDir.
-	cc.DataDir = c.StateDir
-	cc.DefaultStorage = e.storageFor(c.StateDir)
+	// ouvrirait sa propre base de pièces (.torrent.bolt.db) dans DataDir. Rien n'est écrit dans ce
+	// dossier tant qu'aucun torrent ne s'en sert.
+	cc.DataDir = os.TempDir()
+	cc.DefaultStorage = e.storageFor(cc.DataDir)
 	// Seed : sans lui, anacrolix fait du donnant-donnant strict et la réception s'effondre (essais
 	// CarX : 1,4 Mio/s). L'envoi suit le plafond des réglages (SetUpLimit).
 	cc.Seed = true
@@ -193,7 +185,6 @@ func (e *anEngine) Add(src Source) (Handle, bool, error) {
 }
 
 // Warning : la base des pièces n'a pas pu être ouverte (progression non gardée) ; "" sinon.
-func (e *anEngine) Warning() string { return e.warn }
 
 func (e *anEngine) remove(id string) {
 	e.mu.Lock()

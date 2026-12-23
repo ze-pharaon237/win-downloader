@@ -45,10 +45,11 @@ type App struct {
 	name       string
 	info       Info
 	apiStatus  func() api.Status
-	forced     func() []string
 	unsub      func()
 	onShutdown func()
 	onOpen     func(args []string, dir string)
+	onReady    func()
+	readyOnce  sync.Once
 
 	notifMu   sync.Mutex
 	notifInit bool
@@ -81,11 +82,10 @@ type App struct {
 type Info struct {
 	Version      string     `json:"version"`
 	SettingsPath string     `json:"settingsPath"`
-	ConfigPath   string     `json:"configPath"`
-	AppDir       string     `json:"appDir" doc:"Dossier de l'exe : réglages, liste, journaux, profil WebView2"`
-	DevTab       bool       `json:"devTab" doc:"config.ini : onglet_dev"`
+	DataPath     string     `json:"dataPath" doc:"data.db : listes, journaux des téléchargements, pièces vérifiées"`
+	AppDir       string     `json:"appDir" doc:"Dossier de l'exe : réglages, données, journaux, profil WebView2"`
+	DevTab       bool       `json:"devTab" doc:"dev.enabled de settings.json, lu au démarrage"`
 	Modules      []string   `json:"modules" doc:"Modules démarrés (downloader, torrents…) : l'interface ne crée que leurs onglets"`
-	Forced       []string   `json:"forced" doc:"Réglages imposés par config.ini ([forcer])"`
 	API          api.Status `json:"api"`
 	Backdrop     bool       `json:"backdrop" doc:"Windows sait appliquer les matériaux (flou, Mica) : Windows 11 22H2 ou plus récent"`
 	Tray         bool       `json:"tray" doc:"Icône dans la zone de notification disponible (Windows)"`
@@ -104,7 +104,6 @@ type Config struct {
 	Name       string // nom affiché : titre, info-bulle de l'icône
 	Info       Info   // Backdrop et Tray sont remplis par New
 	APIStatus  func() api.Status
-	Forced     func() []string        // réglages imposés par config.ini
 	Glass      func() settings.Glass  // transparence courante
 	System     func() settings.System // Réglages → Système courant
 	PauseAll   func()                 // menu de l'icône
@@ -118,12 +117,15 @@ type Config struct {
 	// OnOpen : l'exe relancé avec des arguments (fichier .torrent, lien magnet: ouverts par Windows)
 	// alors que l'appli tourne déjà : arguments de la deuxième instance et son dossier de travail.
 	OnOpen func(args []string, dir string)
+	// OnReady : la page est chargée (une fois), même si la fenêtre démarre cachée. Les notifications
+	// dans l'appli et Windows peuvent partir (import des anciennes données, main.go).
+	OnReady func()
 }
 
 func New(bus *core.Bus, c Config) *App {
 	c.Info.Backdrop, c.Info.Tray = backdrop.Supported(), tray.Supported
-	a := &App{bus: bus, name: c.Name, info: c.Info, apiStatus: c.APIStatus, forced: c.Forced,
-		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown, onOpen: c.OnOpen, activity: c.Activity,
+	a := &App{bus: bus, name: c.Name, info: c.Info, apiStatus: c.APIStatus,
+		glass: c.Glass, sys: c.System, onShutdown: c.OnShutdown, onOpen: c.OnOpen, onReady: c.OnReady, activity: c.Activity,
 		update: c.Update, winSig: make(chan struct{}, 1), done: make(chan struct{})}
 	if tray.Supported {
 		a.tray = tray.New(c.Name, tray.Actions{
@@ -181,6 +183,9 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) domReady(context.Context) {
 	if a.offscreenStart && !mainwin.Visible() {
 		a.setWinVisible(false)
+	}
+	if a.onReady != nil {
+		a.readyOnce.Do(func() { go a.onReady() })
 	}
 }
 
@@ -393,7 +398,7 @@ func (a *App) focus(d options.SecondInstanceData) {
 // Info : window.go.desktop.App.Info()
 func (a *App) Info() Info {
 	i := a.info
-	i.API, i.Forced = a.apiStatus(), a.forced()
+	i.API = a.apiStatus()
 	return i
 }
 
@@ -459,7 +464,7 @@ func (a *App) SendSystem(n core.Note) error {
 	if err != nil {
 		return err
 	}
-	return toast.Push(n.Title, n.Body, toast.Icon(a.info.AppDir, n.Kind), base64.StdEncoding.EncodeToString(payload))
+	return toast.Push(n.Title, n.Body, toast.Icon(n.Kind), base64.StdEncoding.EncodeToString(payload))
 }
 
 // Clic sur une notification Windows : la fenêtre revient au premier plan sur le téléchargement concerné.
@@ -480,5 +485,5 @@ func (a *App) CleanupNotifications() (int, error) {
 	a.notifMu.Lock()
 	defer a.notifMu.Unlock()
 	a.notifInit = false
-	return toast.RemoveRegistration(a.info.AppDir)
+	return toast.RemoveRegistration()
 }

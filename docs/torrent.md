@@ -11,13 +11,15 @@ L'interface est décrite dans [interface.md](interface.md#écran-torrents), les 
 | `module.go` | Module « torrents » : liste, routes `/api/torrents`, méthodes de l'interface (`window.go.torrent.Service`), création et recréation du moteur |
 | `engine.go` | Interface `Engine` / `Handle` : le reste du module ne connaît pas anacrolix (les tests utilisent un faux moteur, `fake_test.go`) |
 | `queue.go` | États, file d'attente, fin du seed, relevé à 2 Hz |
-| `state.go` | `torrents/torrents.json` et `torrents/meta/<empreinte>.torrent` |
+| `state.go` | Liste (`torrents`) et `.torrent` (`torrent_meta`) dans `data.db` |
+| `pieces.go` | Pièces vérifiées dans `data.db` (`storage.PieceCompletion` d'anacrolix) |
+| `legacy.go` | Import des fichiers de `torrents\` laissés par les versions 2.1 et antérieures |
 | `snapshot.go` | Lignes de la liste (événement `torrent:list`), activité (pastille de l'onglet, info-bulle de l'icône) |
 | `engine_anacrolix.go`, `handle.go`, `engstatus.go` | Moteur réel : un client anacrolix pour tous les torrents ; pairs et trackers lus dans `Client.WriteStatus` (gardé 1,5 s) |
 | `peers.go` | Relance des pairs (`peerBook`) |
 | `lost.go` | Pairs perdus : connexions fermées, avec ce qu'elles ont apporté et la raison |
 | `selfaddr.go` | Notre adresse publique, écartée des pairs à contacter |
-| `trackerlist.go` | Listes de trackers lues sur des pages web (Réglages → Torrents) |
+| `trackerlist.go` | Listes de trackers lues sur des pages web (Réglages → Torrents), gardées dans `data.db` |
 | `open.go` | `.torrent` et liens `magnet:` passés par Windows |
 | `journal.go`, `engjournal.go`, `status.go` | Journal détaillé (mode Dev) |
 
@@ -57,16 +59,16 @@ Un torrent arrêté **n'est pas dans le client anacrolix** : il n'annonce rien, 
 
 ## Persistance et reprise
 
-À côté de l'exe, dans `torrents/` :
+Dans `data.db` (voir [configuration.md](configuration.md#données--datadb)) :
 
-- `torrents.json` : la liste dans l'ordre de la file (fichiers choisis, pause, cumuls envoyé / reçu, durées) ;
-- `meta/<empreinte>.torrent` : les métadonnées, pour qu'un magnet repris ne les recherche pas ;
-- `.torrent.bolt.db` : les pièces vérifiées de tous les torrents (bbolt, sans CGO), pour ne pas tout relire au démarrage ;
-- `trackerlist.json` : copie des listes de trackers lues sur les pages réglées.
+- `torrents` : la liste dans l'ordre de la file (fichiers choisis, pause, cumuls envoyé / reçu, durées) ; seules les lignes modifiées sont réécrites ;
+- `torrent_meta` : le `.torrent` de chaque torrent, pour qu'un magnet repris ne recherche pas ses métadonnées. Menu ⋯ → « Enregistrer le .torrent… » l'écrit où l'on veut (`GET /api/torrents/{id}/torrent` dans l'API) ;
+- `pieces` : les pièces vérifiées de tous les torrents, pour ne pas tout relire au démarrage (`pieces.go`, qui remplace la base bbolt d'anacrolix) ;
+- `tracker_lists` : copie des listes de trackers lues sur les pages réglées, un tracker par ligne.
 
 Pas de fichiers `.part` : avec eux, anacrolix revérifie à chaque chargement (reprise, rotation de la file) toutes les pièces d'un fichier incomplet.
 
-Si la base ne s'ouvre pas, le moteur démarre avec une base en mémoire et l'onglet l'affiche : chaque reprise revérifie alors les fichiers. Cas connu : l'exe lancé depuis `\\wsl.localhost\…` (dossier réseau, bbolt y échoue). Pour essayer la reprise, copier l'exe sur un disque Windows.
+Les pièces suivent la règle d'anacrolix pour son propre stockage : une pièce vérifiée est notée en mémoire, puis écrite par lots (`Checkpoint`), après que ses données ont été forcées sur le disque. Une pièce invalidée est écrite tout de suite. Une coupure de courant fait donc au pire revérifier des pièces, jamais croire complète une pièce absente.
 
 ## Pairs perdus et notre adresse
 
@@ -83,7 +85,7 @@ Réglages → Torrents → « Ouvrir les .torrent et les liens magnet » écrit 
 
 ## Journal détaillé (mode Dev)
 
-Avec `onglet_dev = true` et Réglages → Dev → « Journal détaillé des torrents » : un fichier JSON Lines par vie du moteur dans `torrents/journaux/` (10 gardés, 256 Mio au plus chacun), avec son rapport d'état `-etat.txt`. On y trouve les réglages, une ligne par seconde (débits, pairs, compteurs du client), les ouvertures et fermetures de connexions (raison, auteur), les réponses des trackers, l'état choke / interest des pairs toutes les 10 s, les messages ut_holepunch bruts. Le format est décrit en tête de `journal.go`. Activer ou couper le journal recrée le moteur.
+Avec `dev.enabled` et Réglages → Dev → « Journal détaillé des torrents » : un fichier JSON Lines par vie du moteur dans `logs\` à côté de l'exe (`torrents-AAAAMMJJ-HHMMSS.jsonl`, 10 gardés, 256 Mio au plus chacun ; emplacement non réglable), avec son rapport d'état `-etat.txt`. On y trouve les réglages, une ligne par seconde (débits, pairs, compteurs du client), les ouvertures et fermetures de connexions (raison, auteur), les réponses des trackers, l'état choke / interest des pairs toutes les 10 s, les messages ut_holepunch bruts. Le format est décrit en tête de `journal.go`. Activer ou couper le journal recrée le moteur.
 
 ## Correctifs d'anacrolix (overlay)
 
@@ -94,8 +96,9 @@ Seuls les fichiers corrigés sont dans le dépôt, sous `_overlay/anacrolix-torr
 | `peer_protocol/ut-holepunch/ut-holepunch.go` | `err_code` facultatif. libtorrent, qBittorrent, µTorrent, Deluge envoient connect / rendezvous sans lui (8 octets), et anacrolix coupait le pair relais : 80 % des fermetures sur un gros essaim, et le hole punching ne marchait pas |
 | `pexconn.go` | Un message PEX trop rapproché (moins de 45 s) est ignoré au lieu de couper un pair qui envoie des données |
 | `selfaddr_ngblays.go` | Ajout de `Client.MarkSelfAddr` (voir « Notre adresse ») |
+| `client.go` | Une IP bannie (pièce corrompue) reste bannie. anacrolix range l'IPv4 sur 4 octets mais la cherche sous sa forme IPv6 (`::ffff:a.b.c.d`) dans `badPeerIPPort` : seules les connexions entrantes étaient filtrées, et un pair banni revenait par les connexions sortantes, le hole punching, les trackers, le DHT et le PEX. Test : `ban_ngblays_test.go`, lancé par `make test` |
 
-Deux tickets sont ouverts chez anacrolix : le décodeur ut_holepunch, et une IP bannie (pièce corrompue) qui reste joignable (IPv4 comparée à sa forme IPv6 dans `badPeerIPPort`). Ce second bug n'est pas corrigé dans l'overlay. Quand une version corrige le décodeur, retirer le fichier de l'overlay.
+Deux tickets sont ouverts chez anacrolix : le décodeur ut_holepunch, et l'IP bannie qui reste joignable. Les deux sont corrigés dans l'overlay ; quand une version d'anacrolix corrige l'un d'eux, retirer le fichier correspondant de l'overlay.
 
 ## Pièges
 

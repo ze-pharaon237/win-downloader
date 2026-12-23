@@ -297,6 +297,8 @@ export function torrentsMock(emit, getSettings, note, lists) {
       t.checkIn = Math.min(8, 2 + total(t) / (2 * GB)); schedule(); changed = true;
     },
     reveal: async id => { const t = find(id); console.info('simulation : explorateur ouvert sur', t.dir + '\\' + t.name); },
+    torrentFileName: async id => { const t = find(id); return t.files ? t.name.replace(/[<>:"/\\|?*]/g, '_') + '.torrent' : ''; },
+    saveTorrentFile: async (id, path) => { find(id); console.info('simulation : .torrent enregistré dans', path); },
     takeOpened: async () => opened.splice(0),
     ...lists,
   };

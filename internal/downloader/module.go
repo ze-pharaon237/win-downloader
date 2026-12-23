@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +30,7 @@ import (
 
 	"ngblays-downloader/internal/core"
 	"ngblays-downloader/internal/platform/shell"
+	"ngblays-downloader/internal/store"
 )
 
 const (
@@ -49,7 +49,6 @@ type Config struct {
 	Connections int    // connexions par téléchargement (défaut du formulaire)
 	Parts       int    // parties initiales par téléchargement (défaut du formulaire)
 	MaxActive   int    // téléchargements simultanés
-	StateFile   string // fichier JSON de la liste
 	DevTestFile bool   // publie /dev/testfile
 
 	BufferSize int           // tampon de chaque connexion (octets)
@@ -64,7 +63,6 @@ type Config struct {
 
 	JournalOn    bool
 	JournalLevel string // error, warn, info, debug
-	JournalDir   string
 }
 
 // SnapshotEvent est la charge utile de l'événement downloader:snapshot (10 fois par seconde
@@ -86,6 +84,7 @@ func (e SnapshotEvent) Light() any {
 
 type Module struct {
 	cfg    func() Config
+	db     *store.DB // nil : rien n'est enregistré (tests)
 	client *http.Client
 	svc    *Service
 
@@ -99,7 +98,8 @@ type Module struct {
 	bg    sync.WaitGroup // loop, saver, syncer, watcher
 
 	saveReq chan struct{}
-	saveMu  sync.Mutex
+	saveMu  sync.Mutex          // protège aussi saved
+	saved   map[string]savedRow // ce qui est en base (writeList)
 	warn    string
 
 	hot     atomic.Pointer[Config] // copie des réglages pour les chemins fréquents (Reconfigure)
@@ -113,7 +113,8 @@ type Module struct {
 	toTorrent TorrentFunc // module torrent (SetTorrent) ; nil : pas de module torrent
 }
 
-func New(cfg func() Config) *Module {
+// New : db = data.db (nil : rien n'est enregistré).
+func New(db *store.DB, cfg func() Config) *Module {
 	// HTTP/2 multiplexerait toutes les « connexions » sur un seul socket TCP :
 	// on se limite à HTTP/1.1 pour avoir de vraies connexions parallèles.
 	protos := new(http.Protocols)
@@ -124,7 +125,7 @@ func New(cfg func() Config) *Module {
 		MaxIdleConnsPerHost:   64,
 		Protocols:             protos,
 	}
-	m := &Module{cfg: cfg, client: &http.Client{}, saveReq: make(chan struct{}, 1), jr: newJournal(),
+	m := &Module{cfg: cfg, db: db, client: &http.Client{}, saveReq: make(chan struct{}, 1), jr: newJournal(db), saved: map[string]savedRow{},
 		jrStop: make(chan struct{}), jrDone: make(chan struct{}), checkCh: make(chan struct{}, 1)}
 	m.svc = &Service{m: m}
 	m.client.Transport = uaTransport{base: tr, ua: func() string { return m.conf().UserAgent }}
@@ -153,7 +154,7 @@ func (m *Module) Reconfigure() {
 	c := m.cfg()
 	m.hot.Store(&c)
 	m.lim.set(c.LimitBps)
-	m.jr.configure(c.JournalOn, c.JournalLevel, c.JournalDir)
+	m.jr.configure(c.JournalOn, c.JournalLevel)
 	select { // nouvel intervalle de vérification : on repart tout de suite
 	case m.checkCh <- struct{}{}:
 	default:
@@ -170,8 +171,7 @@ func (m *Module) Events() map[string]any {
 
 // CheckConfig crée les dossiers d'une nouvelle configuration ; une erreur refuse le changement de réglages.
 func CheckConfig(c Config) error {
-	for label, dir := range map[string]string{"dossier de destination": c.Dir, "dossier temporaire": c.TempDir,
-		"dossier du fichier d'état": filepath.Dir(c.StateFile)} {
+	for label, dir := range map[string]string{"dossier de destination": c.Dir, "dossier temporaire": c.TempDir} {
 		if dir == "" {
 			continue
 		}
@@ -184,19 +184,22 @@ func CheckConfig(c Config) error {
 
 func (m *Module) Start(ctx context.Context, emit core.Emitter) error {
 	m.ctx, m.emit = ctx, emit
-	path := m.cfg().StateFile
-	list, err := loadState(path)
+	list, saved, err := loadList(m.db)
 	if err != nil {
-		// fichier abîmé : on le met de côté au lieu de bloquer l'appli
-		bak := fmt.Sprintf("%s.illisible-%d", path, time.Now().Unix())
-		os.Rename(path, bak)
-		m.warn = fmt.Sprintf("Liste des téléchargements illisible, mise de côté dans %s (%v)", bak, err)
+		// base abîmée : l'appli démarre quand même, et rien de ce qui est en base n'est effacé
+		m.warn = fmt.Sprintf("Liste des téléchargements illisible dans data.db : %v", err)
 	}
 	for _, d := range list {
 		d.client, d.mod = m.client, m
 	}
-	m.list = list
+	m.list, m.saved = list, saved
 	m.dirty = true
+	if m.db != nil && err == nil {
+		// lignes du journal d'un téléchargement supprimé alors qu'un lot était en route
+		if _, err := m.db.Exec("DELETE FROM download_log WHERE download_id NOT IN (SELECT id FROM downloads)"); err != nil {
+			core.Log.Warnf("journal des téléchargements : %v", err)
+		}
+	}
 	m.jr.emit = func(e LogEvent) { emit.Emit(EventLog, e) }
 	go func() { m.jr.run(m.jrStop); close(m.jrDone) }()
 	if m.warn != "" {
@@ -447,10 +450,10 @@ func (m *Module) requestSave() {
 	}
 }
 
-// SaveNow : appelé quand le chemin du fichier d'état change.
-func (m *Module) SaveNow() error { return m.persist() }
-
 func (m *Module) persist() error {
+	if m.db == nil {
+		return nil
+	}
 	m.saveMu.Lock()
 	defer m.saveMu.Unlock()
 	m.mu.Lock()
@@ -460,7 +463,54 @@ func (m *Module) persist() error {
 	for _, d := range list {
 		recs = append(recs, d.record()) // positions sûres (voir record)
 	}
-	return writeState(m.cfg().StateFile, recs)
+	err := writeList(m.db, m.saved, recs)
+	if err != nil {
+		core.Log.Errorf("téléchargements : %v", err)
+	}
+	return err
+}
+
+// LoadImported ajoute à la liste les téléchargements que l'import des anciennes données (legacy.go)
+// vient d'écrire en base, à la suite de ceux qui y sont déjà, puis relance ce que la fermeture
+// avait interrompu si Réglages → Système le demande.
+func (m *Module) LoadImported() {
+	if m.db == nil {
+		return
+	}
+	recs, err := readRecords(m.db)
+	if err != nil {
+		core.Log.Errorf("téléchargements importés : %v", err)
+		return
+	}
+	m.mu.Lock()
+	have := make(map[string]bool, len(m.list))
+	for _, d := range m.list {
+		have[d.ID] = true
+	}
+	var added []*Download
+	for _, r := range recs {
+		if !have[r.ID] {
+			d := fromRecord(r)
+			d.client, d.mod = m.client, m
+			added = append(added, d)
+		}
+	}
+	m.list = append(m.list, added...)
+	m.dirty = true
+	m.mu.Unlock()
+	if len(added) == 0 {
+		return
+	}
+	m.saveMu.Lock()
+	for _, d := range added {
+		r := d.record()
+		m.saved[d.ID], _ = rowOf(-1, r) // pos -1 : réécrit à sa place au prochain enregistrement
+	}
+	m.saveMu.Unlock()
+	m.requestSave()
+	if m.cfg().ResumeOnStart {
+		m.resumeInterrupted()
+	}
 }
 
 func (m *Module) anyRunning() bool {
@@ -1076,7 +1126,9 @@ func (s *Service) SetLimit(id string, mbps int) error      { return s.m.setLimit
 func (s *Service) Resume(id, newURL string) error          { return s.m.resume(id, newURL) }
 func (s *Service) Remove(id string, deleteFile bool) error { return s.m.remove(id, deleteFile) }
 func (s *Service) List() []Snapshot                        { return s.m.snapshots() }
-func (s *Service) Warning() string                         { return s.m.warn }
+func (s *Service) Warning() string {
+	return strings.Join(slices.DeleteFunc([]string{s.m.warn, s.m.db.Warning()}, func(w string) bool { return w == "" }), "\n")
+}
 
 // Reveal ouvre l'explorateur sur le fichier final (terminé), le fichier existant (déjà présent)
 // ou le fichier partiel. Fichier introuvable : erreur explicite, au lieu d'ouvrir un dossier quelconque.

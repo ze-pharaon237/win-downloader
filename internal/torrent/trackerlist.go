@@ -2,14 +2,12 @@ package torrent
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"ngblays-downloader/internal/core"
+	"ngblays-downloader/internal/store"
 )
 
 // Listes de trackers lues sur des pages web (Réglages → Torrents → Trackers, « adresses de listes »),
@@ -25,7 +24,7 @@ import (
 //
 // - Chaque liste est relue au démarrage si elle a plus d'un jour, puis chaque jour, tout de suite
 //   quand on ajoute son adresse, et quand on clique « Actualiser ».
-// - Une copie est gardée dans <dossier de l'appli>/torrents/trackerlist.json : les listes servent
+// - Une copie est gardée dans data.db (table tracker_lists, un tracker par ligne) : les listes servent
 //   même hors ligne. Un échec garde la liste précédente et réessaie une heure après.
 // - Les trackers de toutes les listes réglées sont ajoutés aux torrents publics, sans doublon ; jamais
 //   à un torrent privé (voir le module).
@@ -80,7 +79,7 @@ func parseTrackers(body string) []string {
 }
 
 type trackerLister struct {
-	path   string          // copie locale ; vide : pas de copie (tests)
+	db     *store.DB       // copie locale ; nil : pas de copie (tests)
 	addrs  func() []string // adresses réglées, relues à chaque fois
 	client *http.Client
 	emit   func(TrackerLists)
@@ -88,37 +87,47 @@ type trackerLister struct {
 	mu     sync.Mutex
 	st     map[string]*TrackerList // par adresse ; seules les adresses réglées comptent
 	kick   chan struct{}
-	saveMu sync.Mutex // deux lectures qui finissent ensemble écriraient le même fichier temporaire
+	saveMu sync.Mutex // deux lectures qui finissent ensemble : une écriture après l'autre
 }
 
-func newTrackerLister(path string, addrs func() []string) *trackerLister {
-	l := &trackerLister{path: path, addrs: addrs, client: &http.Client{Timeout: listTimeout},
+func newTrackerLister(db *store.DB, addrs func() []string) *trackerLister {
+	l := &trackerLister{db: db, addrs: addrs, client: &http.Client{Timeout: listTimeout},
 		kick: make(chan struct{}, 1), st: map[string]*TrackerList{}}
-	if path == "" {
+	if db == nil {
 		return l
 	}
-	b, err := os.ReadFile(path)
+	saved, err := readTrackerLists(db)
 	if err != nil {
-		return l
+		core.Log.Warnf("listes de trackers : %v", err)
 	}
-	var saved TrackerLists
-	if json.Unmarshal(b, &saved) == nil && saved.Lists == nil {
-		var one TrackerList // ancien format : une seule liste
-		if json.Unmarshal(b, &one) == nil && one.URL != "" {
-			saved.Lists = []TrackerList{one}
-		}
-	}
-	for _, st := range saved.Lists {
-		if st.URL == "" {
-			continue
-		}
-		st.Busy = false
-		if st.Trackers == nil {
-			st.Trackers = []string{}
-		}
+	for _, st := range saved {
 		l.st[st.URL] = &st
 	}
 	return l
+}
+
+func readTrackerLists(db *store.DB) ([]TrackerList, error) {
+	rows, err := db.Query("SELECT url, trackers, fetched_at, tried_at, error FROM tracker_lists")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TrackerList
+	for rows.Next() {
+		var st TrackerList
+		var trackers string
+		if err := rows.Scan(&st.URL, &trackers, &st.FetchedAt, &st.TriedAt, &st.Error); err != nil {
+			return nil, err
+		}
+		st.Trackers = []string{}
+		for _, t := range strings.Split(trackers, "\n") {
+			if t = strings.TrimSpace(t); t != "" {
+				st.Trackers = append(st.Trackers, t)
+			}
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }
 
 // get : état des listes réglées, dans l'ordre des réglages (une liste jamais lue apparaît vide).
@@ -287,30 +296,31 @@ func (l *trackerLister) prune() {
 }
 
 func (l *trackerLister) save() {
-	if l.path == "" {
+	if l.db == nil {
 		return
 	}
 	l.saveMu.Lock()
 	defer l.saveMu.Unlock()
 	l.mu.Lock()
-	saved := TrackerLists{Lists: make([]TrackerList, 0, len(l.st))}
+	saved := make([]TrackerList, 0, len(l.st))
 	for _, st := range l.st {
-		saved.Lists = append(saved.Lists, *st)
+		saved = append(saved, *st)
 	}
 	l.mu.Unlock()
-	slices.SortFunc(saved.Lists, func(a, b TrackerList) int { return strings.Compare(a.URL, b.URL) })
-	if err := os.MkdirAll(filepath.Dir(l.path), 0o755); err != nil {
-		core.Log.Warnf("liste de trackers : %v", err)
-		return
-	}
-	b, _ := json.MarshalIndent(saved, "", "  ")
-	tmp := l.path + ".tmp"
-	err := os.WriteFile(tmp, b, 0o644)
-	if err == nil {
-		err = os.Rename(tmp, l.path)
-	}
+	err := l.db.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM tracker_lists"); err != nil {
+			return err
+		}
+		for _, st := range saved {
+			if _, err := tx.Exec("INSERT INTO tracker_lists(url, trackers, fetched_at, tried_at, error) VALUES (?, ?, ?, ?, ?)",
+				st.URL, strings.Join(st.Trackers, "\n"), st.FetchedAt, st.TriedAt, st.Error); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		core.Log.Warnf("liste de trackers : %v", err)
+		core.Log.Warnf("listes de trackers : %v", err)
 	}
 }
 

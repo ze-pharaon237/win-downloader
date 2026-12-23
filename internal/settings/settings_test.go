@@ -1,66 +1,42 @@
 package settings
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestForcedValues(t *testing.T) {
+// Réglages de la v2.1 retirés (fichiers devenus data.db, journal technique à chemin fixe) : rendus
+// par Legacy pour l'import, puis effacés du fichier.
+func TestLegacySettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	m, err := Open(path, map[string]string{"API.Addr": "127.0.0.1:9999", "downloads.maxActive": "1"})
+	os.WriteFile(path, []byte(`{"downloads":{"stateFile":"D:\\x\\downloads.json","maxActive":2},
+		"journal":{"enabled":true,"level":"debug","dir":"D:\\x\\journaux"},"dev":{"logFile":"D:\\x\\app.log","logLevel":"debug"}}`), 0o600)
+	m, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g := m.Get(); g.API.Addr != "127.0.0.1:9999" || g.Downloads.MaxActive != 1 {
-		t.Fatalf("valeurs forcées non appliquées : %s, %d", g.API.Addr, g.Downloads.MaxActive)
+	if l := m.Legacy(); l.StateFile != `D:\x\downloads.json` || l.JournalDir != `D:\x\journaux` {
+		t.Fatalf("Legacy : %+v", l)
 	}
-	if f := m.Forced(); len(f) != 2 {
-		t.Fatalf("forcés : %v", f)
+	if g := m.Get(); g.Downloads.MaxActive != 2 || g.Journal.Level != "debug" || g.Dev.LogLevel != "debug" || g.Dev.Enabled {
+		t.Fatalf("réglages relus : %+v %+v %+v", g.Downloads, g.Journal, g.Dev)
 	}
-	onDisk := func() Settings {
-		var s Settings
-		b, _ := os.ReadFile(path)
-		json.Unmarshal(b, &s)
-		return s
+	b, _ := os.ReadFile(path)
+	for _, k := range []string{"stateFile", "journaux", "logFile"} {
+		if strings.Contains(string(b), k) {
+			t.Errorf("%s encore dans settings.json", k)
+		}
 	}
-	if d := onDisk(); d.API.Addr != "127.0.0.1:8787" {
-		t.Fatalf("le fichier ne doit pas recevoir la valeur forcée : %s", d.API.Addr)
+	// un fichier à jour n'a rien d'ancien à importer
+	if m, _ := Open(path); m.Legacy() != (Legacy{}) {
+		t.Errorf("Legacy après réécriture : %+v", m.Legacy())
 	}
-
-	// changer un autre réglage : les valeurs forcées restent appliquées, le fichier garde les siennes
-	s := m.Get()
-	s.Downloads.Parts = 32
-	if _, err := m.Update(s); err != nil {
-		t.Fatal(err)
-	}
-	if d := onDisk(); d.API.Addr != "127.0.0.1:8787" || d.Downloads.MaxActive != 3 || d.Downloads.Parts != 32 {
-		t.Fatalf("fichier après mise à jour : %+v", d.Downloads)
-	}
-	if g := m.Get(); g.API.Addr != "127.0.0.1:9999" {
-		t.Fatal("la valeur forcée doit rester appliquée")
-	}
-
-	// modifier le réglage forcé : la nouvelle valeur l'emporte et est enregistrée
-	s = m.Get()
-	s.API.Addr = "127.0.0.1:7000"
-	if _, err := m.Update(s); err != nil {
-		t.Fatal(err)
-	}
-	if d := onDisk(); d.API.Addr != "127.0.0.1:7000" {
-		t.Fatalf("nouvelle valeur non enregistrée : %s", d.API.Addr)
-	}
-	if f := m.Forced(); len(f) != 1 || f[0] != "downloads.maxActive" {
-		t.Fatalf("forcés restants : %v", f)
-	}
-
-	if _, err := Open(path, map[string]string{"api.inconnu": "x"}); err == nil {
-		t.Error("chemin inconnu accepté")
-	}
-	if _, err := Open(path, map[string]string{"api.enabled": "peut-être"}); err == nil {
-		t.Error("booléen invalide accepté")
+	// dev.enabled se change dans le fichier
+	os.WriteFile(path, []byte(`{"dev":{"enabled":true}}`), 0o600)
+	if m, _ := Open(path); !m.Get().Dev.Enabled {
+		t.Error("dev.enabled non relu")
 	}
 }
 
@@ -68,7 +44,7 @@ func TestForcedValues(t *testing.T) {
 func TestMigrateTrackersURL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	os.WriteFile(path, []byte(`{"torrents":{"trackersURL":"https://example.org/t.txt"}}`), 0o600)
-	m, err := Open(path, nil)
+	m, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +58,7 @@ func TestMigrateTrackersURL(t *testing.T) {
 
 func TestTorrentsSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	m, err := Open(path, map[string]string{"torrents.tuning.conns": "200"})
+	m, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +66,11 @@ func TestTorrentsSettings(t *testing.T) {
 	if p := s.Torrents.Net.Port; p < 10000 || p >= 49000 {
 		t.Fatalf("port tiré hors plage : %d", p)
 	}
-	if s.Torrents.Tuning.Conns != 200 || s.Torrents.Tuning.PipeMiB != 512 || s.Torrents.Trackers == nil {
-		t.Fatalf("valeurs initiales ou forcées : %+v", s.Torrents)
+	if s.Torrents.Tuning.Conns != 150 || s.Torrents.Tuning.PipeMiB != 512 || s.Torrents.Trackers == nil {
+		t.Fatalf("valeurs initiales : %+v", s.Torrents)
 	}
 	// le port tiré est enregistré : il ne change pas au lancement suivant
-	m2, err := Open(path, nil)
+	m2, err := Open(path)
 	if err != nil || m2.Get().Torrents.Net.Port != s.Torrents.Net.Port {
 		t.Fatalf("port non conservé : %v", err)
 	}
@@ -133,7 +109,7 @@ func TestLayouts(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"ui":{"lang":"fr"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m, err := Open(path, nil)
+	m, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +163,7 @@ func TestTables(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"ui":{"lang":"fr"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m, err := Open(path, nil)
+	m, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

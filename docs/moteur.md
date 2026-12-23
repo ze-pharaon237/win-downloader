@@ -61,21 +61,18 @@ Chaque échec a un **type** (`errorKind`), qui décide de ce que propose l'inter
 
 ## Persistance
 
-La liste complète (terminés compris) est enregistrée dans le **fichier d'état** (Réglages → Téléchargements) : à chaque changement d'état, après chaque passage sur le disque (voir ci-dessous), et au plus tard toutes les 30 s. L'écriture se fait hors du chemin des données (goroutine à part) : elle ne ralentit pas les connexions.
+La liste complète (terminés compris) est enregistrée dans `data.db` (tables `downloads` et `segments`, voir [configuration.md](configuration.md#données--datadb)) : à chaque changement d'état, après chaque passage sur le disque (voir ci-dessous), et au plus tard toutes les 30 s. L'écriture se fait hors du chemin des données (goroutine à part) : elle ne ralentit pas les connexions.
 
-Elle se fait **sur place**, sans fichier temporaire ni renommage : une copie `<fichier>.bak` est d'abord écrite et forcée sur le disque, puis le fichier principal. Une coupure de courant pendant l'une des deux écritures laisse toujours l'autre complète, et un fichier principal illisible est relu depuis la copie. Sur place plutôt que « temporaire + renommage » : un Explorateur ouvert sur ce dossier ne voit que deux fichiers modifiés, au lieu d'un fichier qui apparaît et disparaît toutes les quelques secondes (la liste se réorganisait, ce qui faisait scintiller la fenêtre).
+Seules les lignes qui ont changé depuis le dernier enregistrement sont écrites, en une transaction : pendant un téléchargement, ce sont les segments de ce téléchargement. Une ligne `downloads` porte tout l'état en JSON (colonne `record`, sans les segments) ; chaque segment est une ligne de `segments` (`start`, `pos`, `end`, `conn`, `done`).
 
 ```json
-{ "version": 1, "downloads": [ {
-  "id": "a1b2c3d4e5f6", "url": "https://…", "name": "fichier.iso", "path": "D:\\Téléchargements\\fichier.iso",
+{ "url": "https://…", "name": "fichier.iso", "path": "D:\\Téléchargements\\fichier.iso",
   "part": "D:\\Téléchargements\\fichier.iso.part", "size": 2400000000, "ranges": true,
   "etag": "\"5f2c-…\"", "lastModified": "…", "contentType": "application/octet-stream",
-  "connections": 8, "parts": 16, "state": "paused", "splits": 3, "drops": 1, "elapsed": 52.4,
-  "segments": [ { "start": 0, "pos": 150000000, "end": 150000000, "conn": 0, "done": true }, … ]
-} ] }
+  "connections": 8, "parts": 16, "state": "paused", "splits": 3, "drops": 1, "elapsed": 52.4 }
 ```
 
-**Règle de sûreté** : on relève les positions, **puis** on force les données du `.part` sur le disque (`Sync`), **puis** on enregistre les positions relevées. Entre deux passages, le fichier d'état garde les positions du **dernier** `Sync`, jamais les positions courantes. Une position enregistrée ne dépasse donc jamais des données réellement écrites, même après une coupure de courant. À la fermeture normale de l'appli, tout est mis en pause, synchronisé et enregistré.
+**Règle de sûreté** : on relève les positions, **puis** on force les données du `.part` sur le disque (`Sync`), **puis** on enregistre les positions relevées. Entre deux passages, la base garde les positions du **dernier** `Sync`, jamais les positions courantes. Une position enregistrée ne dépasse donc jamais des données réellement écrites, même après une coupure de courant : la base peut perdre ses dernières transactions (WAL, `synchronous=NORMAL`), mais une position perdue est une position plus ancienne, donc plus petite. À la fermeture normale de l'appli, tout est mis en pause, synchronisé et enregistré.
 
 Au démarrage, chaque téléchargement inachevé réapparaît `paused`, avec la mention « Interrompu à la fermeture de l'appli » (ou « fermeture brutale » si l'appli a planté). Ceux qui tournaient ou attendaient à la fermeture sont marqués `interrupted` : avec **Réglages → Système → Reprendre les téléchargements interrompus** (activé par défaut), ils repartent tout seuls 2 s après le démarrage, dans l'ordre de la liste, par la reprise vérifiée habituelle. Un téléchargement mis en pause par l'utilisateur n'est jamais repris automatiquement.
 
@@ -104,14 +101,14 @@ Pourquoi un seuil **et** un délai : un téléchargement de 2 Go en 20 s passe p
 
 ## Journal de chaque téléchargement
 
-Un fichier par téléchargement, `<dossier du journal>/<id>.jsonl`, une ligne JSON par événement : `{"t": horodatage, "l": "info", "c": connexion ou -1, "m": "message"}`. Niveaux : `error`, `warn`, `info` (sonde, reprise, partages, coupures, empreinte, fin), `debug` (prise de partie, connexion ouverte, chaque `Sync`).
+Table `download_log` de `data.db`, une ligne par événement : téléchargement, horodatage, niveau, connexion (0 : tout le téléchargement), message. Niveaux : `error`, `warn`, `info` (sonde, reprise, partages, coupures, empreinte, fin), `debug` (prise de partie, connexion ouverte, chaque `Sync`).
 
 **Il ne ralentit jamais le téléchargement** :
 - le niveau est vérifié **avant** de mettre en forme le message : un événement filtré ne coûte qu'une comparaison ;
 - les connexions déposent l'événement dans une file en mémoire (8 192 places) sans attendre. File pleine → l'événement est perdu et compté, la connexion continue ;
-- une goroutine écrit par lots toutes les 300 ms (fichier ouvert en ajout, puis refermé), et publie les nouvelles lignes à l'interface (`downloader:log`).
+- une goroutine écrit par lots toutes les 300 ms (une transaction par lot), et publie les nouvelles lignes à l'interface (`downloader:log`).
 
-Un journal est plafonné à 2 Mio (il garde alors le dernier Mio) et supprimé avec la ligne du téléchargement. Pourquoi pas dans `downloads.json` : ce fichier est réécrit en entier à chaque enregistrement ; y mettre les journaux alourdirait chaque écriture, alors qu'un `.jsonl` ne fait qu'ajouter des lignes.
+Un journal garde les 5 000 dernières lignes de son téléchargement et part avec lui. L'interface en relit les 1 000 dernières.
 
 ## Vérification des fichiers
 
@@ -156,7 +153,7 @@ Toutes les 100 ms tant que quelque chose tourne (puis une fois après chaque cha
 
 ## Fichier de test virtuel
 
-`GET /dev/testfile?size=2400MB&rate=15MB&fail=0.03` (si `onglet_dev = true` dans `config.ini` et Réglages → Dev → « Fichier de test ») :
+`GET /dev/testfile?size=2400MB&rate=15MB&fail=0.03` (si `dev.enabled` dans `settings.json` et Réglages → Dev → « Fichier de test ») :
 
 - contenu déterministe généré à la volée (les tests vérifient octet par octet, et la reprise peut comparer les raccords) ;
 - débit par connexion qui dérive autour de `rate` ; coupure aléatoire avec une probabilité `fail` par seconde et par connexion ;

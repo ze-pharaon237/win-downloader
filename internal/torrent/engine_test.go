@@ -78,7 +78,7 @@ func TestSplitStatus(t *testing.T) {
 // détaillé dans journal s'il est donné.
 func testEngine(t *testing.T, journal ...string) *anEngine {
 	t.Helper()
-	c := EngineConfig{StateDir: t.TempDir(), Port: 0, Encryption: "prefer", Conns: 50, PipeMiB: 64,
+	c := EngineConfig{DB: testDB(t, t.TempDir()), Port: 0, Encryption: "prefer", Conns: 50, PipeMiB: 64,
 		DialRate: 10, HalfOpen: 25, HalfOpenTotal: 50, DialTimeoutSec: 5}
 	if len(journal) > 0 {
 		c.JournalDir = journal[0]
@@ -231,7 +231,7 @@ func TestEngineEndToEnd(t *testing.T) {
 	checkEngineJournal(t, jdir, hb.InfoHash())
 
 	// Réouverture : la progression vient de la base des pièces, sans charger le torrent.
-	b2, err := NewEngine(EngineConfig{StateDir: b.cfg.StateDir, Encryption: "prefer", Conns: 50, DialRate: 10, HalfOpen: 25,
+	b2, err := NewEngine(EngineConfig{DB: b.cfg.DB, Encryption: "prefer", Conns: 50, DialRate: 10, HalfOpen: 25,
 		HalfOpenTotal: 50, DialTimeoutSec: 5})
 	if err != nil {
 		t.Fatal(err)

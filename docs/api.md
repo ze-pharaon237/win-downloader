@@ -45,6 +45,7 @@ Erreurs au format RFC 9457 (`application/problem+json`) : `{"title":"…","statu
 | POST | `/api/torrents/{id}/pause`, `/resume` | `202` ; `resume` relance aussi le seed d'un torrent fini, ou réessaie un torrent en erreur |
 | POST | `/api/torrents/{id}/recheck` | `202` ; revérifie les fichiers (état `checking`, sans échange), puis le torrent reprend son état ; `409` avant les métadonnées |
 | DELETE | `/api/torrents/{id}?deleteFiles=true` | `204` ; sans `deleteFiles`, les fichiers restent |
+| GET | `/api/torrents/{id}/torrent` | Le fichier `.torrent` (`application/x-bittorrent`, nom proposé par `Content-Disposition`) ; `409` avant les métadonnées |
 | GET | `/api/torrents/{id}/files` | Fichiers (chemin, taille, octets vérifiés, choisi) ; vide avant les métadonnées |
 | PUT | `/api/torrents/{id}/files` | `{"wanted":[true,false,…]}` → `202` ; vaut confirmation pour un torrent qui attend le choix des fichiers |
 | GET | `/api/torrents/{id}/peers` | Pairs connectés : adresse, client, origine, uTP, chiffré, débits, reçu, envoyé, part possédée, durée |
@@ -53,7 +54,7 @@ Erreurs au format RFC 9457 (`application/problem+json`) : `{"title":"…","statu
 | GET | `/api/torrents/trackerlists`, POST `…/refresh` | Listes de trackers lues sur les pages des réglages |
 | GET | `/api/settings` | Tous les réglages (jeton compris) |
 | PUT | `/api/settings` | Remplace les réglages : validés, appliqués à chaud ; `400` si refusés (ex. port occupé) |
-| GET | `/dev/testfile` | Fichier virtuel de test, public, hors doc ; seulement avec `onglet_dev = true` (voir [moteur.md](moteur.md)) |
+| GET | `/dev/testfile` | Fichier virtuel de test, public, hors doc ; seulement avec `dev.enabled` dans `settings.json` (voir [moteur.md](moteur.md)) |
 
 **Plafond** : `POST /api/downloads` et `/batch` acceptent aussi `"limitMBps"` (0 à 10000), le plafond propre à chaque téléchargement lancé. Le plafond global se règle dans les réglages (`downloads.limitOn`, `downloads.limitMBps`).
 

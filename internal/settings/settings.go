@@ -5,8 +5,9 @@
 // le dossier de l'exe efface tout. Au premier lancement il est créé avec un état initial
 // (dossier Téléchargements de l'utilisateur, jeton aléatoire…), ensuite tout se règle à l'écran.
 //
-// config.ini peut FORCER des valeurs au démarrage (section [forcer]) sans modifier le fichier :
-// voir forced.go.
+// C'est le seul fichier de configuration : pour dépanner une appli qui ne démarre plus (port de
+// l'API pris…), on le corrige à la main, appli fermée. dev.enabled n'est pas à l'écran : il ne se
+// change que dans le fichier. Les données gérées par l'appli sont dans data.db (internal/store).
 //
 // Les autres modules ne lisent pas le fichier : main.go leur passe Get() et s'abonne aux
 // changements avec BeforeChange (peut refuser, ex. port occupé) et AfterChange.
@@ -151,7 +152,6 @@ type Downloads struct {
 	Connections  int    `json:"connections" minimum:"1" maximum:"32" doc:"Connexions simultanées par téléchargement (valeur par défaut)"`
 	Parts        int    `json:"parts" minimum:"1" maximum:"256" doc:"Nombre de parties du fichier au départ (valeur par défaut)"`
 	MaxActive    int    `json:"maxActive" minimum:"1" maximum:"16" doc:"Téléchargements simultanés ; les suivants attendent dans la file"`
-	StateFile    string `json:"stateFile" doc:"Fichier JSON de la liste des téléchargements (reprise après fermeture)"`
 	BufferKiB    int    `json:"bufferKiB" enum:"64,128,256,512,1024,2048,4096" doc:"Tampon de chaque connexion : données reçues regroupées avant écriture"`
 	SyncMiB      int    `json:"syncMiB" enum:"64,128,256,512,1024,2048" doc:"Données écrites au plus avant de forcer leur écriture sur le disque"`
 	SyncDelaySec int    `json:"syncDelaySec" minimum:"1" maximum:"60" doc:"Délai maximum avant de forcer l'écriture sur le disque"`
@@ -268,7 +268,6 @@ type Updates struct {
 type Journal struct {
 	Enabled bool   `json:"enabled" doc:"Journal de chaque téléchargement (et son panneau)"`
 	Level   string `json:"level" enum:"error,warn,info,debug" doc:"Niveau de détail"`
-	Dir     string `json:"dir" doc:"Dossier des journaux (un fichier <id>.jsonl par téléchargement)"`
 }
 
 type Notify struct {
@@ -291,13 +290,15 @@ type API struct {
 	Docs    bool   `json:"docs" doc:"Publie /docs (Swagger UI) et /openapi.json"`
 }
 
-// Dev : appliqué seulement si config.ini contient onglet_dev = true (sinon conservé mais ignoré).
+// Dev : appliqué seulement si Enabled (sinon conservé mais ignoré : journal technique limité aux
+// avertissements et aux erreurs).
 type Dev struct {
+	// Enabled n'est pas à l'écran : il se change dans settings.json, appli fermée, et vaut au démarrage.
+	Enabled  bool   `json:"enabled" doc:"Onglet Dev des Réglages et ses réglages (lu au démarrage ; à changer dans settings.json, appli fermée)"`
 	TestFile bool   `json:"testFile" doc:"Publie /dev/testfile, fichier virtuel lent et instable pour les essais"`
-	LogFile  string `json:"logFile" doc:"Journal technique (Wails + backend)"`
-	LogLevel string `json:"logLevel" enum:"error,warn,info,debug,trace" doc:"Niveau du journal technique"`
+	LogLevel string `json:"logLevel" enum:"error,warn,info,debug,trace" doc:"Niveau du journal technique (logs\\app-AAAA-MM-JJ.log)"`
 	// Journal détaillé du moteur torrent (internal/torrent/engjournal.go) : lourd. Le changer recrée le moteur.
-	TorrentJournal bool `json:"torrentJournal" doc:"Journal détaillé des torrents (pairs, coupures, état interne d'anacrolix), pour analyser le débit ; dans torrents\\journaux à côté de l'exe"`
+	TorrentJournal bool `json:"torrentJournal" doc:"Journal détaillé des torrents (pairs, coupures, état interne d'anacrolix), pour analyser le débit ; dans logs\\ à côté de l'exe"`
 }
 
 // Palette des connexions par défaut : 16 teintes bien distinctes (pas de dégradé bleu-violet).
@@ -332,13 +333,11 @@ func ExeDir() (string, error) {
 // existant (nouvelle version de l'appli) prennent aussi ces valeurs.
 func Initial(settingsPath string) Settings {
 	home, _ := os.UserHomeDir()
-	base := filepath.Dir(settingsPath)
 	return Settings{
 		UI: UI{Lang: "auto", Visualizer: "bytemap", Theme: "braise", ConnPanel: true, SidePanel: true, Layouts: map[string]Layout{}, Tables: map[string]Table{},
 			Glass:  Glass{Effect: "acrylic", Opacity: 72, Grain: true, Rim: true, Panels: true},
 			Custom: CustomTheme{Bg: "#0b0908", Accent: "#ffb347", Ok: "#3ddc97", Err: "#ff5a4e", Palette: slices.Clone(DefaultPalette)}},
 		Downloads: Downloads{Dir: filepath.Join(home, "Downloads"), Connections: 8, Parts: 16, MaxActive: 3,
-			StateFile: filepath.Join(base, "downloads.json"),
 			BufferKiB: 1024, SyncMiB: 256, SyncDelaySec: 5, CheckEvery: 60, LimitMBps: 20,
 			UserAgent: DefaultUserAgent, TorrentLinks: "ask"},
 		Torrents: Torrents{Dir: filepath.Join(home, "Downloads", "Torrents"), MaxActive: 3, AskFiles: true,
@@ -347,13 +346,13 @@ func Initial(settingsPath string) Settings {
 			Tuning: DefaultTuning},
 		System:  System{Tray: true, StartHidden: true, ResumeOnStart: true, PreventSleep: true},
 		Updates: Updates{Auto: true, When: "daily", Action: "notify"},
-		Journal: Journal{Enabled: true, Level: "info", Dir: filepath.Join(base, "logs", "telechargements")},
+		Journal: Journal{Enabled: true, Level: "info"},
 		Notify: Notify{DurationSec: 6, Events: map[string]NotifyEvent{
 			"done": {App: true, System: true}, "error": {App: true, System: true}, "linkDead": {App: true, System: true},
 			"exists": {App: true}, "torrentLink": {App: true, System: true}, "missing": {App: true}, "doubtful": {App: true}, "queueDone": {}, "apiError": {App: true},
 		}},
 		API: API{Enabled: true, Addr: "127.0.0.1:8787", Token: NewToken(), Docs: true},
-		Dev: Dev{TestFile: true, LogFile: filepath.Join(base, "logs", "ngblays-downloader.log"), LogLevel: "info"},
+		Dev: Dev{TestFile: true, LogLevel: "info"},
 	}
 }
 
@@ -441,9 +440,6 @@ func (s Settings) validate() error {
 	if d.Parts < 1 || d.Parts > 256 {
 		bad("parties : entre 1 et 256 (%d)", d.Parts)
 	}
-	if !filepath.IsAbs(d.StateFile) || !strings.EqualFold(filepath.Ext(d.StateFile), ".json") {
-		bad("fichier d'état : chemin absolu vers un fichier .json attendu (%q)", d.StateFile)
-	}
 	if !slices.Contains([]int{64, 128, 256, 512, 1024, 2048, 4096}, d.BufferKiB) {
 		bad("tampon par connexion : 64, 128, 256, 512, 1024, 2048 ou 4096 Kio (%d)", d.BufferKiB)
 	}
@@ -474,9 +470,6 @@ func (s Settings) validate() error {
 	if !slices.Contains([]string{"error", "warn", "info", "debug"}, j.Level) {
 		bad("journal : niveau error, warn, info ou debug (%q)", j.Level)
 	}
-	if !filepath.IsAbs(j.Dir) {
-		bad("journal : dossier absolu attendu (%q)", j.Dir)
-	}
 	n := s.Notify
 	if n.DurationSec < 2 || n.DurationSec > 60 {
 		bad("notifications : durée entre 2 et 60 s (%d)", n.DurationSec)
@@ -496,9 +489,6 @@ func (s Settings) validate() error {
 		bad("jeton de l'API : 16 caractères minimum")
 	}
 	v := s.Dev
-	if !filepath.IsAbs(v.LogFile) {
-		bad("journal technique : chemin absolu attendu (%q)", v.LogFile)
-	}
 	if _, ok := core.ParseLevel(v.LogLevel); !ok {
 		bad("journal technique : niveau error, warn, info, debug ou trace (%q)", v.LogLevel)
 	}
@@ -643,20 +633,18 @@ func (s Settings) clone() Settings {
 
 type Module struct {
 	path   string
-	mu     sync.Mutex // protège cur, file, forced
+	mu     sync.Mutex // protège cur
 	upd    sync.Mutex // sérialise les mises à jour (hooks compris)
-	cur    Settings   // valeurs appliquées (fichier + valeurs forcées par config.ini)
-	file   Settings   // contenu de settings.json
-	forced map[string]any
+	cur    Settings   // contenu de settings.json
+	legacy Legacy
 	emit   core.Emitter
 	before []func(old, new Settings) error
 	after  []func(old, new Settings)
 	svc    *Service
 }
 
-// Open charge le fichier, ou le crée avec l'état initial s'il n'existe pas, puis applique
-// les valeurs forcées par config.ini (force : chemin JSON → valeur).
-func Open(path string, force map[string]string) (*Module, error) {
+// Open charge le fichier, ou le crée avec l'état initial s'il n'existe pas.
+func Open(path string) (*Module, error) {
 	m := &Module{path: path}
 	m.svc = &Service{m: m}
 	s := Initial(path)
@@ -669,7 +657,7 @@ func Open(path string, force map[string]string) (*Module, error) {
 		if err := json.Unmarshal(b, &s); err != nil { // part de l'état initial : les nouveaux champs ont une valeur
 			return nil, fmt.Errorf("%s illisible : %w\n\nCorrige-le ou supprime-le (il sera recréé).", path, err)
 		}
-		migrate(b, &s)
+		m.legacy = migrate(b, &s)
 		for k := range s.Notify.Events { // événements d'une ancienne version
 			if !slices.Contains(NotifyKinds, k) {
 				delete(s.Notify.Events, k)
@@ -679,20 +667,22 @@ func Open(path string, force map[string]string) (*Module, error) {
 			return nil, fmt.Errorf("%s :\n%w\n\nCorrige-le ou supprime-le (il sera recréé).", path, err)
 		}
 	}
-	m.file = s
+	m.cur = s
 	if err := m.save(); err != nil { // réécrit avec les éventuels nouveaux champs
 		return nil, err
 	}
-	cur, forced, err := applyForced(s, force)
-	if err != nil {
-		return nil, fmt.Errorf("config.ini, section [forcer] :\n%w", err)
-	}
-	if err := cur.validate(); err != nil {
-		return nil, fmt.Errorf("config.ini, section [forcer] : valeur refusée :\n%w", err)
-	}
-	m.cur, m.forced = cur, forced
 	return m, nil
 }
+
+// Legacy : réglages d'une version 2.1 ou antérieure retirés depuis, lus au chargement de
+// settings.json avant d'être effacés du fichier. Sert à retrouver les anciens fichiers à importer
+// dans data.db (internal/legacy).
+type Legacy struct {
+	StateFile  string // downloads.stateFile ; vide : downloads.json à côté de l'exe
+	JournalDir string // journal.dir ; vide : logs\telechargements à côté de l'exe
+}
+
+func (m *Module) Legacy() Legacy { return m.legacy }
 
 func (m *Module) Name() string                                     { return "settings" }
 func (m *Module) Path() string                                     { return m.path }
@@ -710,7 +700,7 @@ func (m *Module) save() error {
 	if err := os.MkdirAll(filepath.Dir(m.path), 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(m.file, "", "  ")
+	b, _ := json.MarshalIndent(m.cur, "", "  ")
 	tmp := m.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil { // 0600 : le fichier contient le jeton
 		return err
@@ -718,18 +708,11 @@ func (m *Module) save() error {
 	return os.Rename(tmp, m.path)
 }
 
-// Get : les valeurs appliquées (valeurs forcées comprises).
+// Get : les réglages.
 func (m *Module) Get() Settings {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.cur.clone()
-}
-
-// Forced : chemins des réglages actuellement imposés par config.ini.
-func (m *Module) Forced() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Sorted(maps.Keys(m.forced))
 }
 
 func (m *Module) Update(s Settings) (Settings, error) {
@@ -760,12 +743,11 @@ func (m *Module) Update(s Settings) (Settings, error) {
 		}
 	}
 	m.mu.Lock()
-	file, forced := keepForced(m.file, s, m.forced)
-	prevFile, prevForced := m.file, m.forced
-	m.file, m.forced, m.cur = file, forced, s.clone()
+	prev := m.cur
+	m.cur = s.clone()
 	err := m.save()
 	if err != nil {
-		m.file, m.forced = prevFile, prevForced
+		m.cur = prev
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -786,7 +768,7 @@ type settingsIn struct{ Body Settings }
 func (m *Module) Routes(h core.HTTP) {
 	tags := []string{"Réglages"}
 	huma.Register(h.API, huma.Operation{OperationID: "get-settings", Method: http.MethodGet, Path: "/api/settings",
-		Summary: "Lire les réglages", Description: "Valeurs appliquées, y compris celles forcées par config.ini.", Tags: tags},
+		Summary: "Lire les réglages", Description: "Contenu de settings.json.", Tags: tags},
 		func(context.Context, *struct{}) (*settingsOut, error) { return &settingsOut{Body: m.Get()}, nil })
 	huma.Register(h.API, huma.Operation{OperationID: "put-settings", Method: http.MethodPut, Path: "/api/settings",
 		Summary: "Remplacer les réglages", Description: "Objet complet. Refusé (400) si une valeur est invalide ou si le nouveau port de l'API est occupé.", Tags: tags},
@@ -806,7 +788,6 @@ func (s *Service) Get() Settings                       { return s.m.Get() }
 func (s *Service) Update(v Settings) (Settings, error) { return s.m.Update(v) }
 func (s *Service) NewToken() string                    { return NewToken() }
 func (s *Service) Path() string                        { return s.m.path }
-func (s *Service) Forced() []string                    { return s.m.Forced() }
 
 // Defaults : valeurs par défaut, pour les boutons « Par défaut » de l'écran Réglages (sans jeton).
 func (s *Service) Defaults() Settings {
@@ -815,17 +796,28 @@ func (s *Service) Defaults() Settings {
 	return d
 }
 
-// migrate reprend les réglages d'une ancienne version qui ont changé de forme.
-func migrate(b []byte, s *Settings) {
+// migrate reprend les réglages d'une ancienne version qui ont changé de forme, et renvoie ceux qui
+// ont disparu mais dont l'import des anciennes données a besoin.
+func migrate(b []byte, s *Settings) Legacy {
 	var old struct {
 		Torrents struct {
 			TrackersURL string `json:"trackersURL"` // une seule liste de trackers, devenue trackerLists
 		} `json:"torrents"`
+		Downloads struct {
+			StateFile string `json:"stateFile"` // v2.1 : liste dans un fichier JSON, devenue data.db
+		} `json:"downloads"`
+		Journal struct {
+			Dir string `json:"dir"` // v2.1 : journaux <id>.jsonl, devenus data.db
+		} `json:"journal"`
 	}
-	if json.Unmarshal(b, &old) == nil && old.Torrents.TrackersURL != "" && len(s.Torrents.TrackerLists) == 0 {
+	if json.Unmarshal(b, &old) != nil {
+		return Legacy{}
+	}
+	if old.Torrents.TrackersURL != "" && len(s.Torrents.TrackerLists) == 0 {
 		s.Torrents.TrackerLists = []string{old.Torrents.TrackersURL}
 	}
 	if s.Torrents.TrackerLists == nil {
 		s.Torrents.TrackerLists = []string{}
 	}
+	return Legacy{StateFile: old.Downloads.StateFile, JournalDir: old.Journal.Dir}
 }

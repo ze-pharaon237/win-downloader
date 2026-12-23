@@ -13,7 +13,6 @@ package torrent
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -219,12 +218,12 @@ func (m *Module) gotMetaLocked(it *item, c Config, trackers []string) {
 	if !it.meta.Private && len(trackers) > 0 {
 		it.h.AddTrackers(trackers)
 	}
-	if p := m.metaPath(it.id); m.stateDir != "" {
-		if _, err := os.Stat(p); err != nil {
-			if b := it.h.MetaBytes(); len(b) > 0 {
-				if err := writeFileAtomic(p, b); err != nil {
-					core.Log.Warnf("torrent %s : copie du .torrent : %v", it.id, err)
-				}
+	if m.db != nil && !it.metaSaved {
+		if b := it.h.MetaBytes(); len(b) > 0 {
+			if err := writeMeta(m.db, it.id, b); err != nil {
+				core.Log.Warnf("torrent %s : copie du .torrent : %v", it.id, err)
+			} else {
+				it.metaSaved = true
 			}
 		}
 	}

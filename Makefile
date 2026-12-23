@@ -103,6 +103,8 @@ build-number: version-check
 #     libtorrent et µTorrent
 #   pexconn.go : un message PEX trop rapproché (< 45 s) est ignoré au lieu de couper le pair
 #   selfaddr_ngblays.go : Client.MarkSelfAddr, notre adresse publique jamais composée
+#   client.go : une IP bannie (IPv4 sur 4 octets) était cherchée sous sa forme IPv6 (16 octets)
+#     dans badPeerIPPort, et se reconnectait ; test : ban_ngblays_test.go (lancé par make test)
 PATCHED     := build/patched
 ANACROLIX_V := v1.66.2
 OVERLAY_SRC := _overlay/anacrolix-torrent
@@ -114,7 +116,7 @@ overlay:
 	go mod download github.com/anacrolix/torrent || exit 1; \
 	src=$$(go list -m -f '{{.Dir}}' github.com/anacrolix/torrent); \
 	for f in $$(cd $(OVERLAY_SRC) && find . -type f); do \
-	  case "$$f" in *_ngblays.go) continue ;; esac; \
+	  case "$$f" in *_ngblays.go|*_ngblays_test.go) continue ;; esac; \
 	  test -f "$$src/$$f" || { echo "fichier d'origine introuvable : $$src/$$f ($(OVERLAY_SRC)/$$f)"; exit 1; }; \
 	done; \
 	mkdir -p $(PATCHED)/anacrolix-torrent; \
@@ -167,6 +169,7 @@ icons:
 
 test: overlay
 	$(GO_OVERLAY) go test ./internal/...
+	$(GO_OVERLAY) go test -run NgBlays github.com/anacrolix/torrent
 
 vet: overlay
 	$(GO_OVERLAY) go vet ./internal/...

@@ -3,7 +3,6 @@ package downloader
 import (
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +17,7 @@ import (
 // Chaque route /api/downloads/{id}/… doit déclarer et lire son paramètre id.
 func TestRoutesPathID(t *testing.T) {
 	_, api := humatest.New(t)
-	m := New(func() Config { return Config{Dir: t.TempDir()} })
+	m := New(nil, func() Config { return Config{Dir: t.TempDir()} })
 	m.Routes(core.HTTP{API: api, Mux: http.NewServeMux()})
 
 	n := 0
@@ -82,7 +81,7 @@ func (r *recEmitter) Emit(name string, data any) {
 func TestSnapshotPartial(t *testing.T) {
 	ts := newTestServer(t)
 	dir := t.TempDir()
-	cfg := Config{Dir: dir, Connections: 2, Parts: 4, MaxActive: 2, StateFile: filepath.Join(dir, "state.json")}
+	cfg := Config{Dir: dir, Connections: 2, Parts: 4, MaxActive: 2}
 	rec := &recEmitter{}
 	m, _ := startModule(t, cfg, rec)
 	u := ts.URL + "/dev/testfile?fail=0"

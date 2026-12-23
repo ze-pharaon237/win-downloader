@@ -42,8 +42,8 @@ func Push(title, body, icon, payload string) error {
 const goToastDefaultGUID = "{0F82E845-CB89-4039-BDBF-67CA33254C76}"
 
 // RemoveRegistration retire l'enregistrement des notifications (registre HKCU, icônes) ; renvoie
-// le nombre de clés supprimées. appDir : dossier de l'appli (voir IconDir).
-func RemoveRegistration(appDir string) (int, error) {
+// le nombre de clés supprimées.
+func RemoveRegistration() (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return 0, err
@@ -81,7 +81,7 @@ func RemoveRegistration(appDir string) (int, error) {
 			del(def)
 		}
 	}
-	if err := os.RemoveAll(IconDir(appDir)); err != nil {
+	if err := os.RemoveAll(IconDir()); err != nil {
 		errs = append(errs, err)
 	}
 	del(`SOFTWARE\` + app + `\NotificationCategories`)

@@ -1,8 +1,8 @@
 ; Installateur Windows de NgBlays - Downloader (NSIS 3), construit dans Docker : make installer.
 ;
 ; Installation pour l'utilisateur courant, SANS droits administrateur, dans %LOCALAPPDATA%\Programs\ngblays-downloader :
-; l'appli écrit ses données à côté de son exe (config.ini, settings.json, downloads.json, logs\, cache\,
-; EBWebView\), le dossier doit donc être accessible en écriture, ce que C:\Program Files n'est pas.
+; l'appli écrit ses données à côté de son exe (settings.json, data.db, logs\, EBWebView\), le dossier doit
+; donc être accessible en écriture, ce que C:\Program Files n'est pas.
 ;
 ; Mise à jour : relancer un setup plus récent. Seul l'exe est remplacé ; les données ne sont jamais touchées.
 ; Mise à jour lancée par l'appli (Réglages → À propos, internal/update) :
@@ -255,12 +255,19 @@ Section "Uninstall"
   ; Données de l'appli : seulement si on le confirme (jamais en désinstallation silencieuse)
   ${IfNot} ${Silent}
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Supprimer aussi les données de ${APP} ?$\n$\nRéglages, listes des téléchargements et des torrents, journaux, profil de l'interface.$\nLes fichiers téléchargés ne sont jamais supprimés." IDNO keep
-    Delete "$INSTDIR\config.ini"
     Delete "$INSTDIR\settings.json"
-    Delete "$INSTDIR\downloads.json"
+    Delete "$INSTDIR\settings.json.tmp"
+    Delete "$INSTDIR\data.db" ; listes, journaux des téléchargements, torrents, pièces vérifiées
+    Delete "$INSTDIR\data.db-wal"
+    Delete "$INSTDIR\data.db-shm"
+    Delete "$INSTDIR\data.db-journal"
     RMDir /r "$INSTDIR\logs"
-    RMDir /r "$INSTDIR\cache"
     RMDir /r "$INSTDIR\EBWebView"
+    ; données d'une version 2.1 ou antérieure jamais lancée en 2.2 (pas encore importées dans data.db)
+    Delete "$INSTDIR\config.ini"
+    Delete "$INSTDIR\downloads.json"
+    Delete "$INSTDIR\downloads.json.bak"
+    RMDir /r "$INSTDIR\cache"
     RMDir /r "$INSTDIR\torrents" ; liste des torrents et pièces vérifiées (pas les fichiers téléchargés)
     keep:
   ${EndIf}

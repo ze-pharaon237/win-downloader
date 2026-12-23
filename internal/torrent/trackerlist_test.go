@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -45,8 +43,8 @@ func TestTrackerListRefresh(t *testing.T) {
 
 	one, two := srv.URL+"/un", srv.URL+"/deux"
 	addrs := []string{one}
-	path := filepath.Join(t.TempDir(), "torrents", "trackerlist.json")
-	l := newTrackerLister(path, func() []string { return addrs })
+	db := testDB(t, t.Name())
+	l := newTrackerLister(db, func() []string { return addrs })
 	var events atomic.Int32
 	l.emit = func(TrackerLists) { events.Add(1) }
 	ctx := context.Background()
@@ -94,7 +92,7 @@ func TestTrackerListRefresh(t *testing.T) {
 	}
 
 	// copie locale relue au démarrage
-	l2 := newTrackerLister(path, func() []string { return addrs })
+	l2 := newTrackerLister(db, func() []string { return addrs })
 	if got := l2.get(); len(got.Lists) != 2 || len(got.Lists[0].Trackers) != 2 || got.Lists[0].Error == "" || got.Total != 3 {
 		t.Fatalf("copie locale : %+v", got)
 	}
@@ -105,7 +103,7 @@ func TestTrackerListRefresh(t *testing.T) {
 		t.Fatalf("adresse retirée : %q", got)
 	}
 	l.prune()
-	if l2 := newTrackerLister(path, func() []string { return []string{one, two} }); l2.get().Lists[0].FetchedAt != "" {
+	if l2 := newTrackerLister(db, func() []string { return []string{one, two} }); l2.get().Lists[0].FetchedAt != "" {
 		t.Fatal("prune : la liste retirée doit être oubliée, copie locale comprise")
 	}
 
@@ -113,15 +111,5 @@ func TestTrackerListRefresh(t *testing.T) {
 	status, page = http.StatusOK, "<html>rien ici</html>"
 	if _, err := l.refresh(ctx, one); err == nil {
 		t.Fatal("page sans tracker acceptée")
-	}
-}
-
-// Ancien format de la copie locale (une seule liste) : relu.
-func TestTrackerListOldFormat(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "trackerlist.json")
-	os.WriteFile(path, []byte(`{"url":"https://x.example/l.txt","trackers":["udp://a.example:1/announce"],"fetchedAt":"2026-12-21T10:00:00Z","busy":true}`), 0o644)
-	l := newTrackerLister(path, func() []string { return []string{"https://x.example/l.txt"} })
-	if got := l.get(); len(got.Lists) != 1 || len(got.Lists[0].Trackers) != 1 || got.Lists[0].Busy {
-		t.Fatalf("ancien format : %+v", got)
 	}
 }

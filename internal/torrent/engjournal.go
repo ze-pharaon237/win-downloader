@@ -1,6 +1,6 @@
 package torrent
 
-// Journal détaillé des torrents (Réglages → Dev, avec onglet_dev) : journal.go branché sur le moteur.
+// Journal détaillé des torrents (Réglages → Dev, avec dev.enabled) : journal.go branché sur le moteur.
 // Un fichier par vie du moteur, <dossier du module>/journaux/torrents-AAAAMMJJ-HHMMSS.jsonl, et son
 // rapport d'état -etat.txt ; les journalKeep plus récents sont gardés. Activer ou couper le journal
 // recrée le moteur (le mode débogage d'anacrolix se règle à sa création).
@@ -90,7 +90,7 @@ func (j *engJournal) started(e *anEngine, cc *torrent.ClientConfig) {
 	j.event("start", map[string]any{"at": j.start.Format(time.RFC3339), "engine": e.cfg, "port": e.cl.LocalPort(),
 		"cfg": configFields(cc), "hpPatched": hpPatched(), "anacrolix": depVersion("github.com/anacrolix/torrent"),
 		"go": runtime.Version(), "os": runtime.GOOS + "/" + runtime.GOARCH, "cpus": runtime.NumCPU(),
-		"selfPatched": selfPatched(e.cl), "statusFile": j.statusFileName(), "memBase": e.warn})
+		"selfPatched": selfPatched(e.cl), "statusFile": j.statusFileName(), "network": e.cfg.DB.Network()})
 }
 
 // failed : le client n'a pas pu être créé.
